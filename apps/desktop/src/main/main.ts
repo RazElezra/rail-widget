@@ -6,6 +6,7 @@ import { alarmEta, estimatePosition, nextAction, nextPollDelay, type Realtime, t
 import { FixtureSource, StrideSource, stationName, type StationInfo, type TripSource } from '@rail/data';
 import type { Prefs, Route, WidgetState } from '../shared';
 import { initUpdates, installUpdate, openDownloadPage, updateState } from './updates';
+import { createPrefsStore } from './prefs';
 
 const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -76,13 +77,13 @@ const dataFile = () => path.join(app.getPath('userData'), 'current-trip.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 const prefsFile = () => path.join(app.getPath('userData'), 'prefs.json');
 
-async function readPrefs(): Promise<Prefs> {
-  return (await readJson<Prefs>(prefsFile())) ?? { favorites: [] };
-}
-async function writePrefs(p: Prefs) {
-  await fs.mkdir(app.getPath('userData'), { recursive: true });
-  await fs.writeFile(prefsFile(), JSON.stringify(p));
-}
+const { read: readPrefs, update: updatePrefs } = createPrefsStore(
+  async () => (await readJson<Prefs>(prefsFile())) ?? { favorites: [] },
+  async (p) => {
+    await fs.mkdir(app.getPath('userData'), { recursive: true });
+    await fs.writeFile(prefsFile(), JSON.stringify(p));
+  },
+);
 const sameRoute = (a: Route, b: Route) => a.from === b.from && a.to === b.to;
 
 async function readJson<T>(file: string): Promise<T | null> {
@@ -366,14 +367,13 @@ ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
   void poll(); // get live data right away
 });
 ipcMain.handle('prefs', () => readPrefs());
-ipcMain.handle('save-last-route', async (_e, route: Route) => writePrefs({ ...(await readPrefs()), lastRoute: route }));
-ipcMain.handle('toggle-favorite', async (_e, route: Route) => {
-  const p = await readPrefs();
-  const exists = p.favorites.some((f) => sameRoute(f, route));
-  const next = { ...p, favorites: exists ? p.favorites.filter((f) => !sameRoute(f, route)) : [...p.favorites, route].slice(-6) };
-  await writePrefs(next);
-  return next;
+ipcMain.handle('save-last-route', async (_e, route: Route) => {
+  await updatePrefs((p) => ({ ...p, lastRoute: route }));
 });
+ipcMain.handle('toggle-favorite', async (_e, route: Route) => updatePrefs((p) => {
+  const exists = p.favorites.some((f) => sameRoute(f, route));
+  return { ...p, favorites: exists ? p.favorites.filter((f) => !sameRoute(f, route)) : [...p.favorites, route].slice(-6) };
+}));
 ipcMain.on('quit', () => app.quit());
 
 function applyMini(mini: boolean) {
@@ -391,21 +391,22 @@ function applyMini(mini: boolean) {
 }
 ipcMain.handle('set-mini', async (_e, mini: boolean) => {
   applyMini(mini);
-  await writePrefs({ ...(await readPrefs()), mini });
+  await updatePrefs((p) => ({ ...p, mini }));
 });
 ipcMain.handle('set-lang', async (_e, l: 'he' | 'en') => {
   lang = l;
-  await writePrefs({ ...(await readPrefs()), lang: l });
+  await updatePrefs((p) => ({ ...p, lang: l }));
   buildTrayMenu();
   updateTrayTitle();
 });
 ipcMain.handle('set-theme', async (_e, theme: 'classic' | 'glass') => {
-  await writePrefs({ ...(await readPrefs()), theme });
+  await updatePrefs((p) => ({ ...p, theme }));
 });
 ipcMain.handle('set-alarm', async (_e, minutes: number) => {
-  alarmMinutes = Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+  const nextAlarmMinutes = Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+  alarmMinutes = nextAlarmMinutes;
   alarmFiredTripId = null; // let it fire for the current trip under the new setting
-  await writePrefs({ ...(await readPrefs()), alarmMinutes });
+  await updatePrefs((p) => ({ ...p, alarmMinutes: nextAlarmMinutes }));
   updateTrayTitle();
 });
 ipcMain.handle('clear-trip', async () => {
