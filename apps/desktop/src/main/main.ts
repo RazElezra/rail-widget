@@ -6,6 +6,7 @@ import { alarmEta, estimatePosition, nextAction, nextPollDelay, type Realtime, t
 import { FixtureSource, StrideSource, stationName, type StationInfo, type TripSource } from '@rail/data';
 import type { Prefs, Route, WidgetState } from '../shared';
 import { initUpdates, installUpdate, openDownloadPage, updateState } from './updates';
+import { restoreTrip } from './restore';
 
 const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -343,9 +344,8 @@ async function prewarm() {
 
 async function loadTrip() {
   // Restore the trip saved before a restart, if it has not ended yet. Otherwise the widget opens the picker.
-  const saved = await readJson<WidgetState>(dataFile());
-  const last = saved?.trip?.legs.at(-1)?.stops.at(-1)?.arrival;
-  if (saved?.trip && last && last > Date.now() - 30 * 60_000) state = { ...saved, thresholds };
+  const restored = restoreTrip(await readJson<WidgetState>(dataFile()), Date.now());
+  if (restored) state = { ...restored, thresholds };
 }
 
 let stationsCache: StationInfo[] | null = null;
