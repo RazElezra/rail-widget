@@ -1,0 +1,97 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { nextPollDelay, type Trip } from '@rail/core';
+import { pollWarningMinutes } from '../src/poll-health';
+import { Widget } from '../src/widget/Widget';
+import { DICTS, LangContext, type Lang } from '../src/widget/i18n';
+
+const MIN = 60_000;
+const NOW = Date.UTC(2026, 11, 12, 10);
+const trip: Trip = {
+  id: 'future-trip',
+  legs: [{
+    trainNumber: 'T',
+    stops: [
+      { stationId: 'a', name: 'Origin', arrival: null, departure: NOW + 60 * MIN },
+      { stationId: 'b', name: 'Destination', arrival: NOW + 90 * MIN, departure: null },
+    ],
+  }],
+};
+
+describe('pollWarningMinutes', () => {
+  it('does not warn between successful five-minute idle polls', () => {
+    expect(nextPollDelay(trip, NOW)).toBe(5 * MIN);
+    for (const minutes of [0, 3, 4, 5]) {
+      expect(pollWarningMinutes({ checkedAt: NOW }, NOW + minutes * MIN)).toBeNull();
+    }
+  });
+
+  it('does not warn when polling intentionally stops after arrival', () => {
+    expect(nextPollDelay(trip, NOW + 101 * MIN)).toBeNull();
+    expect(pollWarningMinutes({ checkedAt: NOW + 101 * MIN }, NOW + 180 * MIN)).toBeNull();
+  });
+
+  it('keeps the three-minute grace period after the last success', () => {
+    const health = { checkedAt: NOW, pollFailedSince: NOW + MIN };
+    expect(pollWarningMinutes(health, NOW + 3 * MIN)).toBeNull();
+    expect(pollWarningMinutes(health, NOW + 3 * MIN + 1)).toBe(3);
+    expect(pollWarningMinutes(health, NOW + 5 * MIN)).toBe(5);
+  });
+
+  it('uses the first failure when no request has ever succeeded', () => {
+    const health = { checkedAt: null, pollFailedSince: NOW };
+    expect(pollWarningMinutes(health, NOW + 3 * MIN)).toBeNull();
+    expect(pollWarningMinutes(health, NOW + 4 * MIN)).toBe(4);
+  });
+
+  it('clears warnings on recovery even if the previous check is old', () => {
+    expect(pollWarningMinutes({ checkedAt: NOW, pollFailedSince: null }, NOW + 60 * MIN)).toBeNull();
+  });
+
+  it('treats epoch zero as a real failure timestamp', () => {
+    expect(pollWarningMinutes({ pollFailedSince: 0 }, 4 * MIN)).toBe(4);
+  });
+
+  it('does not warn before a failure timestamp', () => {
+    expect(pollWarningMinutes({ pollFailedSince: NOW }, NOW - MIN)).toBeNull();
+  });
+});
+
+function renderWarning(checkedAt: number | null, pollFailedSince: number | null | undefined, lang: Lang = 'en') {
+  const noop = () => {};
+  return renderToStaticMarkup(createElement(LangContext.Provider, { value: lang },
+    createElement(Widget, {
+      trip, now: NOW, checkedAt, pollFailedSince,
+      realtime: { delays: {}, fetchedAt: NOW - 40 * MIN },
+      onHide: noop, onChange: noop, onEnd: noop, onQuit: noop, onMinimize: noop,
+      theme: 'classic', onTheme: noop, alarmMinutes: 0, onAlarm: noop,
+    }),
+  ));
+}
+
+describe('rendered update warning', () => {
+  it('does not label healthy idle polling or stale GPS as a connection failure', () => {
+    const html = renderWarning(NOW - 4 * MIN, undefined);
+    expect(html).not.toContain('class="warn"');
+    expect(html).toContain('Uncertain');
+  });
+
+  it.each<Lang>(['en', 'he'])('shows update failures in %s without claiming the internet is disconnected', (lang) => {
+    const html = renderWarning(NOW - 5 * MIN, NOW - 4 * MIN, lang);
+    expect(html).toContain('class="warn"');
+    expect(html).toContain(DICTS[lang].offline(5));
+    expect(html).toContain(DICTS[lang].offlineTitle);
+    expect(html).not.toContain('No connection');
+  });
+
+  it('supports first-request failures without a previous successful check', () => {
+    expect(renderWarning(null, NOW - 4 * MIN)).toContain(DICTS.en.offline(4));
+  });
+
+  it('removes the warning on recovery while leaving GPS freshness unchanged', () => {
+    const html = renderWarning(NOW, null);
+    expect(html).not.toContain('class="warn"');
+    expect(html).toContain('Uncertain');
+  });
+});

@@ -9,6 +9,8 @@ export interface WidgetState {
   thresholds?: EstimateOptions;
   /** When we last got an answer from the server (epoch ms), whatever the age of the data in it. */
   checkedAt?: number | null;
+  /** First failed request in the current streak (epoch ms). Transient; null/unset means no known failure. */
+  pollFailedSince?: number | null;
 }
 
 /** A route by station codes. */

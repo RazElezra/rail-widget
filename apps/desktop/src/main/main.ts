@@ -95,7 +95,7 @@ async function readJson<T>(file: string): Promise<T | null> {
 
 async function saveState() {
   await fs.mkdir(app.getPath('userData'), { recursive: true });
-  await fs.writeFile(dataFile(), JSON.stringify(state));
+  await fs.writeFile(dataFile(), JSON.stringify({ ...state, pollFailedSince: undefined }));
 }
 
 function send() {
@@ -307,25 +307,32 @@ async function poll() {
   pollTimer = null;
   const trip = state.trip;
   if (!trip) return; // nothing to follow; select-trip starts polling again
-  let wait: number | null = POLL_MS;
-  {
-    try {
-      const rt: Realtime = await source.fetchRealtime(trip);
-      if (state.trip === trip) {
-        state = { ...state, realtime: rt, checkedAt: Date.now() };
-        await saveState();
-        send();
-      }
-      failures = 0;
-      // Rarely while departure is far away; stop once the trip is over.
-      const lastTrain = trip.legs[trip.legs.length - 1].trainNumber;
-      wait = nextPollDelay(trip, Date.now(), state.realtime.delays[lastTrain] ?? 0, { activeMs: POLL_MS });
-    } catch (err) {
-      failures++;
-      wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
-      console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
-    }
+  let rt: Realtime;
+  try {
+    rt = await source.fetchRealtime(trip);
+  } catch (err) {
+    if (state.trip !== trip) return;
+    failures++;
+    const wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
+    state = { ...state, pollFailedSince: state.pollFailedSince ?? Date.now() };
+    send();
+    console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
+    pollTimer = setTimeout(poll, wait);
+    return;
   }
+  if (state.trip !== trip) return;
+  failures = 0;
+  state = { ...state, realtime: rt, checkedAt: Date.now(), pollFailedSince: null };
+  send();
+  // A disk error is not a failed server request and must not show a connection warning.
+  try {
+    await saveState();
+  } catch (err) {
+    console.warn('saving trip failed:', err);
+  }
+  // Rarely while departure is far away; stop once the trip is over.
+  const lastTrain = trip.legs[trip.legs.length - 1].trainNumber;
+  const wait = nextPollDelay(trip, Date.now(), rt.delays[lastTrain] ?? 0, { activeMs: POLL_MS });
   if (wait != null) pollTimer = setTimeout(poll, wait);
 }
 
@@ -345,7 +352,7 @@ async function loadTrip() {
   // Restore the trip saved before a restart, if it has not ended yet. Otherwise the widget opens the picker.
   const saved = await readJson<WidgetState>(dataFile());
   const last = saved?.trip?.legs.at(-1)?.stops.at(-1)?.arrival;
-  if (saved?.trip && last && last > Date.now() - 30 * 60_000) state = { ...saved, thresholds };
+  if (saved?.trip && last && last > Date.now() - 30 * 60_000) state = { ...saved, thresholds, pollFailedSince: null };
 }
 
 let stationsCache: StationInfo[] | null = null;
@@ -360,7 +367,8 @@ ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
   // Search returns trips with just origin and destination; fill in the stations between.
   // hydrate keeps the trip id (the widget waits for that id), and returns the trip as-is if offline.
   const trip = source.hydrate ? await source.hydrate(chosen) : chosen;
-  state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null };
+  failures = 0;
+  state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null, pollFailedSince: null };
   await saveState();
   send();
   void poll(); // get live data right away
