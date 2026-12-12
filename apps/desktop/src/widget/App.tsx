@@ -85,7 +85,7 @@ export function App() {
   const choose = async (trip: Trip) => {
     // Show the chosen train at once; the backend's state for it follows.
     pending.current = trip.id;
-    setState((s) => ({ ...s, trip, realtime: { delays: {}, fetchedAt: null } }));
+    setState((s) => ({ ...s, trip, realtime: { delays: {}, fetchedAt: null }, checkedAt: null, pollFailedSince: null }));
     setPicking(false);
     try {
       await backend.selectTrip(trip);
@@ -128,6 +128,7 @@ export function App() {
       onQuit={() => backend.quit()}
       onMinimize={() => setMini(true)}
       checkedAt={state.checkedAt}
+      pollFailedSince={state.pollFailedSince}
       theme={theme}
       onTheme={changeTheme}
       alarmMinutes={alarmMinutes}
