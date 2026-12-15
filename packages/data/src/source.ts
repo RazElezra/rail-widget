@@ -4,8 +4,8 @@ import type { Realtime, Trip } from '@rail/core';
 export interface TripSource {
   /** Trips from `from` to `to` departing around `when`. */
   searchTrips(from: string, to: string, when: Date): Promise<Trip[]>;
-  /** Current delays for the trains of a trip. Throws when offline. */
-  fetchRealtime(trip: Trip): Promise<Realtime>;
+  /** Current delays; previous must belong to this same trip and supplies fallback data. Throws when offline. */
+  fetchRealtime(trip: Trip, previous?: Realtime): Promise<Realtime>;
   /** All stations, for the picker. */
   listStations(): Promise<StationInfo[]>;
   /** Fill in details a fast search left out (e.g. stations between). Must keep the trip id. */
