@@ -2,9 +2,9 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, powerMoni
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import log from 'electron-log';
-import { alarmDue, alarmEta, estimatePosition, nextAction, nextPollDelay, type Realtime, type Trip } from '@rail/core';
+import { alarmDue, alarmEta, alarmPostponed, estimatePosition, nextAction, nextPollDelay, type Realtime, type Trip } from '@rail/core';
 import { FixtureSource, StrideSource, stationName, type StationInfo, type TripSource } from '@rail/data';
-import type { Prefs, Ringing, Route, WidgetState } from '../shared';
+import { ALARM_SOUND_SECONDS, type Prefs, type Ringing, type Route, type WidgetState } from '../shared';
 import { initUpdates, installUpdate, openDownloadPage, updateState } from './updates';
 import { restoreTrip } from './restore';
 import { createPrefsStore } from './prefs';
@@ -95,9 +95,20 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
-async function saveState() {
-  await fs.mkdir(app.getPath('userData'), { recursive: true });
-  await fs.writeFile(dataFile(), JSON.stringify(state));
+/** What is saved between starts: the trip, and whether its alarm already rang. */
+type SavedState = WidgetState & { alarmFiredTripId?: string | null };
+
+/** Writes go one after the other, so two of them never mix in the file. Each saves the newest state. */
+let saving: Promise<void> = Promise.resolve();
+function saveState(): Promise<void> {
+  const next = saving.then(async () => {
+    if (!state.trip) return fs.rm(dataFile(), { force: true });
+    await fs.mkdir(app.getPath('userData'), { recursive: true });
+    const saved: SavedState = { ...state, alarmFiredTripId };
+    await fs.writeFile(dataFile(), JSON.stringify(saved));
+  });
+  saving = next.catch((err) => log.warn('saving the trip failed:', err));
+  return next;
 }
 
 function send() {
@@ -112,13 +123,19 @@ const AWAKE_BEFORE_DEPARTURE_MS = 15 * 60_000;
 
 /** The alarm while it rings. Kept out of `state`, which is saved to disk. */
 let ringing: Ringing | null = null;
+let ringingSince = 0;
 /** The system notification of the alarm. Held here: Electron removes one that is garbage collected. */
 let alarmNote: Notification | null = null;
 let awakeId: number | null = null;
 let lastLoggedMinute: number | null = null;
-/** A train was just chosen and its delay is not known yet: do not ring by the timetable before this time. */
+/** The delay is unknown or old (train just chosen, app just started, computer woke up): give it until this time. */
 let waitForDelayUntil = 0;
-const FIRST_DELAY_WAIT_MS = 20_000;
+/** A cold query to the server can take more than 20 seconds. */
+const DELAY_WAIT_MS = 60_000;
+/** Counts choices of a train, so a slow earlier one never replaces a newer one. */
+let choice = 0;
+/** The train being chosen is still loading: the previous one must not ring. */
+let choosing = false;
 
 /** Hold off idle sleep: a sleeping computer cannot ring. (Closing the lid still puts it to sleep.) */
 function keepAwake(on: boolean) {
@@ -139,16 +156,27 @@ function keepAwake(on: boolean) {
 function startAlarm(r: Ringing) {
   log.info(`[alarm] ringing${r.test ? ' (test)' : `, ${r.minutes} min left`}`);
   ringing = r;
+  ringingSince = Date.now();
+  if (win?.isMinimized()) win.restore();
   applyWidth();
   // Without taking the keyboard from the app the user is in.
   win?.showInactive();
   keepOnTop();
   send();
-  if (r.test || !Notification.isSupported()) return;
+  if (r.test) return;
+  try {
+    notifyAlarm(r);
+  } catch (err) {
+    log.warn('[alarm] system notification failed:', err);
+  }
+}
+
+function notifyAlarm(r: Ringing) {
+  if (!Notification.isSupported()) return;
   const dest = stationName(r.stationId, r.name, lang);
   alarmNote = new Notification({
     title: 'Rail Widget',
-    body: lang === 'he' ? `עוד כ-${r.minutes} דק׳ מגיעים ל${dest}` : `About ${r.minutes} min to ${dest}`,
+    body: lang === 'he' ? `${r.minutes === 1 ? 'עוד כדקה' : `עוד כ-${r.minutes} דק׳`} מגיעים ל${dest}` : `About ${r.minutes} min to ${dest}`,
     silent: true, // the widget is already ringing
   });
   alarmNote.on('failed', (_e, err) => log.warn('[alarm] system notification failed:', err));
@@ -166,24 +194,55 @@ function stopAlarm() {
   send();
 }
 
-/** Ring once per trip, when the arrival (see alarmEta) is within the chosen number of minutes. */
+/**
+ * Ring once per trip, when the arrival (see alarmEta) is within the chosen number of minutes.
+ * Rings again only if the train was then delayed by a lot.
+ */
 function checkAlarm() {
   const trip = state.trip;
-  if (!trip || alarmMinutes <= 0 || trip.id === alarmFiredTripId) return keepAwake(ringing != null && !ringing.test);
   const now = Date.now();
+  // Only while there is sound: a card nobody stopped must not keep the computer awake for hours.
+  const sounding = ringing != null && !ringing.test && now - ringingSince < ALARM_SOUND_SECONDS * 1000;
+  if (!trip || choosing || alarmMinutes <= 0) return keepAwake(sounding);
   const p = estimatePosition(trip, now, state.realtime, state.thresholds);
   // With old data the alert assumes the train caught up, so it never comes too late.
   const arrival = alarmEta(trip, p);
+  if (trip.id === alarmFiredTripId) {
+    if (ringing || !alarmPostponed(arrival, now, alarmMinutes)) return keepAwake(sounding);
+    log.info('[alarm] the train was delayed after the alarm: set again');
+    alarmFiredTripId = null;
+    void saveState().catch(() => {});
+  }
   keepAwake(p.destinationEta > now && trip.legs[0].stops[0].departure! - now < AWAKE_BEFORE_DEPARTURE_MS);
   const minute = Math.ceil((arrival - now) / 60_000);
   if (minute !== lastLoggedMinute) {
     lastLoggedMinute = minute;
     log.info(`[alarm] minsLeft=${((arrival - now) / 60_000).toFixed(1)} shownMinsLeft=${((p.destinationEta - now) / 60_000).toFixed(1)} threshold=${alarmMinutes}`);
   }
-  if (now < waitForDelayUntil || !alarmDue(arrival, p.destinationEta, now, alarmMinutes)) return;
-  alarmFiredTripId = trip.id;
+  if (now < trip.legs[0].stops[0].departure!) return; // a trip shorter than the alert time: not before it starts
+  // Wait for the delay, but never in the last minute.
+  if (now < waitForDelayUntil && arrival - now > 60_000) return;
+  if (!alarmDue(arrival, p.destinationEta, now, alarmMinutes)) return;
   const last = trip.legs.at(-1)!.stops.at(-1)!;
-  startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((arrival - now) / 60_000)) });
+  startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((p.destinationEta - now) / 60_000)) });
+  alarmFiredTripId = trip.id;
+  void saveState().catch(() => {}); // so it does not ring again after a restart
+}
+
+function runAlarmCheck() {
+  try {
+    checkAlarm();
+  } catch (err) {
+    log.error('[alarm] check failed:', err);
+  }
+}
+
+/** The computer woke up: what we know is old, so ask for the delay now instead of at the next poll. */
+function onWake() {
+  failures = 0;
+  waitForDelayUntil = Date.now() + DELAY_WAIT_MS;
+  runAlarmCheck();
+  void poll();
 }
 
 /** Show the countdown next to the menu bar icon (macOS) or in the tray icon's tooltip (Windows). */
@@ -279,6 +338,9 @@ function hideWindow() {
   stopAlarm();
   win?.hide();
 }
+/** Set when the app really quits. Until then closing the window only hides it: the alarm needs it. */
+let quitting = false;
+app.on('before-quit', () => (quitting = true));
 const toggleWindow = () => (win?.isVisible() ? hideWindow() : showWindow());
 
 async function createWindow() {
@@ -323,6 +385,12 @@ async function createWindow() {
 
   win.on('moved', saveBounds);
   win.on('show', keepOnTop);
+  // Cmd+W / Alt+F4: same as ×.
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    hideWindow();
+  });
   screen.on('display-removed', ensureOnScreen);
   screen.on('display-metrics-changed', ensureOnScreen);
 
@@ -372,7 +440,9 @@ function buildTrayMenu() {
 /** Poll for delays. On failure keep the last known data and back off; the widget keeps estimating. */
 let pollTimer: NodeJS.Timeout | null = null;
 let failures = 0;
+let pollRun = 0;
 async function poll() {
+  const run = ++pollRun; // a newer poll takes over the schedule from one still waiting for its answer
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
   const trip = state.trip;
@@ -384,7 +454,7 @@ async function poll() {
       if (state.trip === trip) {
         state = { ...state, realtime: rt, checkedAt: Date.now() };
         waitForDelayUntil = 0;
-        checkAlarm();
+        runAlarmCheck();
         await saveState();
         send();
       }
@@ -398,7 +468,7 @@ async function poll() {
       console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
     }
   }
-  if (wait != null) pollTimer = setTimeout(poll, wait);
+  if (wait != null && run === pollRun) pollTimer = setTimeout(poll, wait);
 }
 
 /** Search the last route in the background at startup, so the prefilled picker shows trains at once. */
@@ -416,7 +486,11 @@ async function prewarm() {
 async function loadTrip() {
   // Restore the trip saved before a restart, if it has not ended yet. Otherwise the widget opens the picker.
   const restored = restoreTrip(await readJson<WidgetState>(dataFile()), Date.now());
-  if (restored) state = { ...restored, thresholds };
+  if (!restored) return;
+  const { alarmFiredTripId: fired, ...saved } = restored as SavedState;
+  state = { ...saved, thresholds };
+  alarmFiredTripId = fired ?? null;
+  waitForDelayUntil = Date.now() + DELAY_WAIT_MS; // the saved delay may be old
 }
 
 let stationsCache: StationInfo[] | null = null;
@@ -430,11 +504,19 @@ ipcMain.handle('search', async (_e, from: string, to: string) => {
 ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
   // Search returns trips with just origin and destination; fill in the stations between.
   // hydrate keeps the trip id (the widget waits for that id), and returns the trip as-is if offline.
-  const trip = source.hydrate ? await source.hydrate(chosen) : chosen;
+  const mine = ++choice;
+  choosing = true;
+  stopAlarm();
+  let trip = chosen;
+  try {
+    if (source.hydrate) trip = await source.hydrate(chosen);
+  } finally {
+    if (mine === choice) choosing = false;
+  }
+  if (mine !== choice) return; // another train was chosen, or the trip ended, in the meantime
   state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null };
   alarmFiredTripId = null; // choosing a train, also the same one again, sets the alarm for it
-  waitForDelayUntil = Date.now() + FIRST_DELAY_WAIT_MS;
-  stopAlarm();
+  waitForDelayUntil = Date.now() + DELAY_WAIT_MS;
   await saveState();
   send();
   void poll(); // get live data right away
@@ -481,20 +563,24 @@ ipcMain.handle('set-lang', async (_e, l: 'he' | 'en') => {
 ipcMain.handle('set-theme', async (_e, theme: 'classic' | 'glass') => {
   await updatePrefs((p) => ({ ...p, theme }));
 });
+const validMinutes = (m: unknown) => (typeof m === 'number' && Number.isFinite(m) && m > 0 ? Math.round(m) : 0);
 ipcMain.handle('set-alarm', async (_e, minutes: number) => {
-  const nextAlarmMinutes = Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+  const nextAlarmMinutes = validMinutes(minutes);
   alarmMinutes = nextAlarmMinutes;
   alarmFiredTripId = null; // let it fire for the current trip under the new setting
   await updatePrefs((p) => ({ ...p, alarmMinutes: nextAlarmMinutes }));
   if (!nextAlarmMinutes) stopAlarm();
-  checkAlarm();
+  runAlarmCheck();
 });
 ipcMain.handle('test-alarm', () => startAlarm({ stationId: '', name: '', minutes: 0, test: true }));
 ipcMain.handle('stop-alarm', stopAlarm);
 ipcMain.handle('clear-trip', async () => {
+  choice++;
+  choosing = false;
   stopAlarm();
   state = { trip: null, realtime: { delays: {}, fetchedAt: null }, thresholds };
-  await fs.rm(dataFile(), { force: true });
+  runAlarmCheck(); // lets the computer sleep again
+  await saveState();
   send();
 });
 ipcMain.on('request-state', send);
@@ -527,6 +613,8 @@ ipcMain.on('resize', (_e, height: number) => {
   const width = windowWidth();
   if (w === width && Math.abs(cur - h) <= 1) return;
   setWinBounds({ width, height: h });
+  // The alarm opens taller than the small icon was: at the bottom of the screen, Stop would be cut off.
+  if (ringing) ensureOnScreen();
 });
 
 app.whenReady().then(async () => {
@@ -536,19 +624,13 @@ app.whenReady().then(async () => {
   await loadTrip();
   const startupPrefs = await readPrefs();
   lang = startupPrefs.lang ?? lang;
-  alarmMinutes = startupPrefs.alarmMinutes ?? 0;
+  alarmMinutes = validMinutes(startupPrefs.alarmMinutes);
   await createWindow();
   createTray();
   if (process.env.RAIL_TEST === '1') (globalThis as Record<string, unknown>).__railWin = win;
-  setInterval(() => {
-    try {
-      checkAlarm();
-    } catch (err) {
-      log.error('[alarm] check failed:', err);
-    }
-  }, ALARM_CHECK_MS);
-  powerMonitor.on('resume', checkAlarm); // woke up: do not wait for the next check
-  checkAlarm();
+  setInterval(runAlarmCheck, ALARM_CHECK_MS);
+  powerMonitor.on('resume', onWake);
+  runAlarmCheck();
   initUpdates({ onChange: buildTrayMenu, he: () => lang === 'he' });
   void poll();
   void prewarm();

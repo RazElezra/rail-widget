@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarmDue, alarmEta, estimatePosition, type Stop, type Trip } from '../src/index.js';
+import { alarmDue, alarmEta, alarmPostponed, estimatePosition, type Stop, type Trip } from '../src/index.js';
 
 const DAY = Date.UTC(2026, 11, 2);
 const MIN = 60_000;
@@ -68,5 +68,14 @@ describe('alarmDue', () => {
   it('does not ring after the trip or when it is off', () => {
     expect(alarmDue(eta, eta, eta, 5)).toBe(false);
     expect(alarmDue(eta, eta, eta - 1 * MIN, 0)).toBe(false);
+  });
+});
+
+describe('alarmPostponed', () => {
+  const now = t('10:37');
+  it('sets the alert again only after a big new delay', () => {
+    expect(alarmPostponed(now + 5 * MIN, now, 5)).toBe(false);
+    expect(alarmPostponed(now + 10 * MIN, now, 5)).toBe(false);
+    expect(alarmPostponed(now + 11 * MIN, now, 5)).toBe(true);
   });
 });

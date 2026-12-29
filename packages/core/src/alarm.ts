@@ -32,3 +32,11 @@ export function alarmEta(trip: Trip, pos: Position, opts: AlarmOptions = {}): nu
 export function alarmDue(arrival: number, shownArrival: number, now: number, minutes: number): boolean {
   return minutes > 0 && arrival - now <= minutes * MIN && shownArrival > now;
 }
+
+/**
+ * Whether the train was delayed so much after the alert rang that it should ring again: the arrival is
+ * back to more than `minutes` away, with 5 minutes to spare so small changes do not ring twice.
+ */
+export function alarmPostponed(arrival: number, now: number, minutes: number): boolean {
+  return arrival - now > (minutes + 5) * MIN;
+}

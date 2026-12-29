@@ -192,9 +192,11 @@ async function flowTest(exe) {
 async function alarmTest(exe) {
   const ud = freshUserData('alarm');
   fs.writeFileSync(path.join(ud, 'prefs.json'), JSON.stringify({ favorites: [], lang: 'en', mini: true, alarmMinutes: 2 }));
-  // The sample source reports 3 minutes late, so this arrives 2 minutes and 20 seconds from now.
+  // The sample source reports 3 minutes late, so this arrives LEAD + 2 minutes from now, leaving
+  // time for a slow computer to start the app.
   const now = Date.now();
-  const arrival = now + 140_000 - 3 * 60_000;
+  const LEAD = 35_000;
+  const arrival = now + LEAD + 2 * 60_000 - 3 * 60_000;
   const trip = {
     id: 'alarm-test',
     legs: [{ trainNumber: 'SAMPLE-1', stops: [
@@ -207,6 +209,9 @@ async function alarmTest(exe) {
   delete env.npm_lifecycle_event;
   const app = await _electron.launch({ executablePath: exe, args: extraArgs(), env, timeout: 60_000 });
   const page = await app.firstWindow();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
   await page.waitForSelector('.mini', { timeout: 30_000 });
   const win = () => app.evaluate(() => {
     const w = globalThis.__railWin;
@@ -220,17 +225,26 @@ async function alarmTest(exe) {
     }
     return false;
   };
-  await app.evaluate(() => globalThis.__railWin.hide());
+  // The icon at the bottom of the screen, where the taller alarm would not fit. Then closed like Cmd+W / Alt+F4.
+  await app.evaluate(({ screen }) => {
+    const w = globalThis.__railWin;
+    const a = screen.getPrimaryDisplay().workArea;
+    w.setPosition(a.x + a.width - 90, a.y + a.height - 78);
+    w.close();
+  });
+  await page.waitForTimeout(300);
   let w = await win();
   check(!w.visible && !w.audible && (await page.locator('.alarm').count()) === 0, 'alarm: hidden and quiet before its time');
 
-  await page.waitForSelector('.alarm', { state: 'attached', timeout: 45_000 });
-  const late = (Date.now() - (now + 20_000)) / 1000;
+  await page.waitForSelector('.alarm', { state: 'attached', timeout: 60_000 });
+  const late = (Date.now() - (now + LEAD)) / 1000;
   check(late > -1 && late < 8, `alarm: rings on time (${late.toFixed(1)} s after the exact moment)`);
   check(await audible(true), 'alarm: makes sound');
   w = await win();
   check(w.visible && w.onTop, 'alarm: the hidden widget comes up, on top');
   check(Math.abs(w.width - 300) <= 2, `alarm: opens at full width from the small icon (got ${w.width})`);
+  const place = await app.evaluate(({ screen }) => ({ b: globalThis.__railWin.getBounds(), a: screen.getPrimaryDisplay().workArea }));
+  check(place.b.height > 120 && place.b.y >= place.a.y && place.b.y + place.b.height <= place.a.y + place.a.height + 1, `alarm: fully on screen, with Stop, from the bottom edge (window y ${place.b.y} height ${place.b.height}, screen ends at ${place.a.y + place.a.height})`);
   check(/Tel Aviv/.test(await page.locator('.alarm').innerText()), 'alarm: names the destination');
   await page.screenshot({ path: path.join(shots, `${process.platform}-07-alarm.png`) });
   await page.waitForTimeout(6_000);
@@ -253,7 +267,16 @@ async function alarmTest(exe) {
   check(await audible(true), 'alarm: "Try now" rings');
   await page.locator('.alarm-stop').click();
   check(await audible(false), 'alarm: the test stops too');
+  check(errors.length === 0, `alarm: no errors in the page${errors.length ? ': ' + errors.join(' | ') : ''}`);
   await app.close();
+
+  // Started again before the train arrives: it already rang.
+  const again = await _electron.launch({ executablePath: exe, args: extraArgs(), env, timeout: 60_000 });
+  const page2 = await again.firstWindow();
+  await page2.waitForSelector('.mini, .card', { timeout: 30_000 });
+  await page2.waitForTimeout(7_000);
+  check(Date.now() < arrival + 3 * 60_000 && (await page2.locator('.alarm').count()) === 0, 'alarm: does not ring again after a restart');
+  await again.close();
 }
 
 /**
@@ -336,25 +359,17 @@ async function parentDeathTest(exe) {
 (async () => {
   const exe = findApp();
   console.log(`Testing ${exe} on ${process.platform}\n`);
-  try {
-    await flowTest(exe);
-  } catch (e) {
-    check(false, `flow test crashed: ${e.message}`);
-  }
-  try {
-    await alarmTest(exe);
-  } catch (e) {
-    check(false, `alarm test crashed: ${e.message}`);
-  }
-  try {
-    await placementTest(exe);
-  } catch (e) {
-    check(false, `placement test crashed: ${e.message}`);
-  }
-  try {
-    await parentDeathTest(exe);
-  } catch (e) {
-    check(false, `parent test crashed: ${e.message}`);
+  const tests = { flow: flowTest, alarm: alarmTest, placement: placementTest, parent: parentDeathTest };
+  // SMOKE_ONLY=alarm runs one part.
+  const only = process.env.SMOKE_ONLY;
+  if (only && !tests[only]) throw new Error(`SMOKE_ONLY must be one of: ${Object.keys(tests).join(', ')}`);
+  for (const [name, test] of Object.entries(tests)) {
+    if (only && only !== name) continue;
+    try {
+      await test(exe);
+    } catch (e) {
+      check(false, `${name} test crashed: ${e.message}`);
+    }
   }
   console.log(failures.length ? `\n${failures.length} check(s) failed` : '\nAll checks passed');
   process.exit(failures.length ? 1 : 0);

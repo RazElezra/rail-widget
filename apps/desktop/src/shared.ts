@@ -1,6 +1,9 @@
 import type { EstimateOptions, Realtime, Trip } from '@rail/core';
 import type { StationInfo } from '@rail/data';
 
+/** The alarm sounds at most this long. The card stays on screen until the user stops it. */
+export const ALARM_SOUND_SECONDS = 180;
+
 /** The arrival alarm while it rings. */
 export interface Ringing {
   stationId: string;

@@ -1,5 +1,5 @@
-/** Ring at most this long. The card stays on screen until the user stops it. */
-const MAX_SECONDS = 180;
+import { ALARM_SOUND_SECONDS } from '../shared';
+
 const RATE = 24_000;
 
 /** One second of an alarm clock's beep: four short beeps, then a pause. */
@@ -24,15 +24,29 @@ function beepPattern(ctx: AudioContext): AudioBuffer {
 /**
  * Ring until the returned function is called. The sound is made here and looped by the audio engine,
  * so it needs no file, no timers and no permission for system notifications.
+ * If the computer cannot play sound, the alarm card must still show: never throws.
  */
 export function startAlarmSound(): () => void {
+  try {
+    return ring();
+  } catch (err) {
+    console.warn('alarm sound failed:', err);
+    return () => {};
+  }
+}
+
+function ring(): () => void {
   const ctx = new AudioContext();
+  const close = () => {
+    if (ctx.state !== 'closed') ctx.close().catch(() => {});
+  };
   const source = ctx.createBufferSource();
   source.buffer = beepPattern(ctx);
   source.loop = true;
   source.connect(ctx.destination);
   source.start();
-  source.stop(ctx.currentTime + MAX_SECONDS);
-  void ctx.resume();
-  return () => void ctx.close();
+  source.stop(ctx.currentTime + ALARM_SOUND_SECONDS);
+  source.onended = close; // free the sound device
+  ctx.resume().catch(() => {});
+  return close;
 }
