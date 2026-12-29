@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarmDue, alarmEta, alarmPostponed, estimatePosition, type Stop, type Trip } from '../src/index.js';
+import { alarmDue, alarmEta, alarmPostponed, estimatePosition, type Position, type Stop, type Trip } from '../src/index.js';
 
 const DAY = Date.UTC(2026, 11, 2);
 const MIN = 60_000;
@@ -72,10 +72,28 @@ describe('alarmDue', () => {
 });
 
 describe('alarmPostponed', () => {
-  const now = t('10:37');
-  it('sets the alert again only after a big new delay', () => {
-    expect(alarmPostponed(now + 5 * MIN, now, 5)).toBe(false);
-    expect(alarmPostponed(now + 10 * MIN, now, 5)).toBe(false);
-    expect(alarmPostponed(now + 11 * MIN, now, 5)).toBe(true);
+  const pos = (confidence: Position['confidence'], eta: number) => ({ confidence, destinationEta: eta }) as Position;
+  const now = t('10:35');
+  const rangFor = t('10:40');
+
+  it('sets the alert again after a big new delay', () => {
+    expect(alarmPostponed(rangFor, pos('live', t('10:55')), now, 5)).toBe(true);
+  });
+
+  it('not for a small delay, or when the arrival is still near', () => {
+    expect(alarmPostponed(rangFor, pos('live', t('10:45')), now, 5)).toBe(false);
+    expect(alarmPostponed(rangFor, pos('live', t('10:46')), t('10:39'), 5)).toBe(false);
+  });
+
+  it('not when the data only gets older and newer, with the same delay', () => {
+    // 10 minutes late all along. With old data the alert came early, for 10:40 instead of 10:50.
+    const shown = t('10:50');
+    for (const c of ['live', 'estimated', 'live', 'estimated'] as const) {
+      expect(alarmPostponed(shown, pos(c, shown), now, 5)).toBe(false);
+    }
+  });
+
+  it('not by old data', () => {
+    expect(alarmPostponed(rangFor, pos('estimated', t('10:55')), now, 5)).toBe(false);
   });
 });

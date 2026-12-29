@@ -34,9 +34,11 @@ export function alarmDue(arrival: number, shownArrival: number, now: number, min
 }
 
 /**
- * Whether the train was delayed so much after the alert rang that it should ring again: the arrival is
- * back to more than `minutes` away, with 5 minutes to spare so small changes do not ring twice.
+ * Whether the train was delayed so much after the alert rang that it should ring again. `rangFor` is the
+ * arrival on screen when it rang. Only live data counts, and only an arrival that really moved: alarmEta
+ * also jumps when the data just gets older or newer, and that must not ring again.
  */
-export function alarmPostponed(arrival: number, now: number, minutes: number): boolean {
-  return arrival - now > (minutes + 5) * MIN;
+export function alarmPostponed(rangFor: number, pos: Position, now: number, minutes: number): boolean {
+  const spare = 5 * MIN; // small changes do not ring twice
+  return pos.confidence === 'live' && pos.destinationEta - rangFor > spare && pos.destinationEta - now > minutes * MIN + spare;
 }

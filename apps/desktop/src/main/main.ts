@@ -72,6 +72,8 @@ let lang: 'he' | 'en' = app.getLocale().toLowerCase().startsWith('he') ? 'he' : 
 // Alert this many minutes before the destination (0 = off), and the trip we already alerted for.
 let alarmMinutes = 0;
 let alarmFiredTripId: string | null = null;
+/** The arrival on screen when that alarm rang. */
+let alarmFiredEta: number | null = null;
 let state: WidgetState = { trip: null, realtime: { delays: {}, fetchedAt: null }, thresholds };
 
 const dataFile = () => path.join(app.getPath('userData'), 'current-trip.json');
@@ -96,7 +98,7 @@ async function readJson<T>(file: string): Promise<T | null> {
 }
 
 /** What is saved between starts: the trip, and whether its alarm already rang. */
-type SavedState = WidgetState & { alarmFiredTripId?: string | null };
+type SavedState = WidgetState & { alarmFiredTripId?: string | null; alarmFiredEta?: number | null };
 
 /** Writes go one after the other, so two of them never mix in the file. Each saves the newest state. */
 let saving: Promise<void> = Promise.resolve();
@@ -104,7 +106,7 @@ function saveState(): Promise<void> {
   const next = saving.then(async () => {
     if (!state.trip) return fs.rm(dataFile(), { force: true });
     await fs.mkdir(app.getPath('userData'), { recursive: true });
-    const saved: SavedState = { ...state, alarmFiredTripId };
+    const saved: SavedState = { ...state, alarmFiredTripId, alarmFiredEta };
     await fs.writeFile(dataFile(), JSON.stringify(saved));
   });
   saving = next.catch((err) => log.warn('saving the trip failed:', err));
@@ -132,6 +134,8 @@ let lastLoggedMinute: number | null = null;
 let waitForDelayUntil = 0;
 /** A cold query to the server can take more than 20 seconds. */
 const DELAY_WAIT_MS = 60_000;
+/** While waiting for it, try again this soon after a failure. */
+const RETRY_SOON_MS = 10_000;
 /** Counts choices of a train, so a slow earlier one never replaces a newer one. */
 let choice = 0;
 /** The train being chosen is still loading: the previous one must not ring. */
@@ -208,7 +212,7 @@ function checkAlarm() {
   // With old data the alert assumes the train caught up, so it never comes too late.
   const arrival = alarmEta(trip, p);
   if (trip.id === alarmFiredTripId) {
-    if (ringing || !alarmPostponed(arrival, now, alarmMinutes)) return keepAwake(sounding);
+    if (ringing || alarmFiredEta == null || !alarmPostponed(alarmFiredEta, p, now, alarmMinutes)) return keepAwake(sounding);
     log.info('[alarm] the train was delayed after the alarm: set again');
     alarmFiredTripId = null;
     void saveState().catch(() => {});
@@ -226,6 +230,7 @@ function checkAlarm() {
   const last = trip.legs.at(-1)!.stops.at(-1)!;
   startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((p.destinationEta - now) / 60_000)) });
   alarmFiredTripId = trip.id;
+  alarmFiredEta = p.destinationEta;
   void saveState().catch(() => {}); // so it does not ring again after a restart
 }
 
@@ -385,6 +390,8 @@ async function createWindow() {
 
   win.on('moved', saveBounds);
   win.on('show', keepOnTop);
+  // Windows shutting down or signing out sends no before-quit.
+  win.on('session-end', () => (quitting = true));
   // Cmd+W / Alt+F4: same as ×.
   win.on('close', (e) => {
     if (quitting) return;
@@ -451,6 +458,7 @@ async function poll() {
   {
     try {
       const rt: Realtime = await source.fetchRealtime(trip);
+      if (run !== pollRun) return; // a newer poll started meanwhile: its answer counts
       if (state.trip === trip) {
         state = { ...state, realtime: rt, checkedAt: Date.now() };
         waitForDelayUntil = 0;
@@ -463,8 +471,14 @@ async function poll() {
       const lastTrain = trip.legs[trip.legs.length - 1].trainNumber;
       wait = nextPollDelay(trip, Date.now(), state.realtime.delays[lastTrain] ?? 0, { activeMs: POLL_MS });
     } catch (err) {
-      failures++;
-      wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
+      if (run !== pollRun) return;
+      if (Date.now() < waitForDelayUntil) {
+        // Just woke up or started: the network may need a few seconds, and the alarm is waiting for this.
+        wait = RETRY_SOON_MS;
+      } else {
+        failures++;
+        wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
+      }
       console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
     }
   }
@@ -487,9 +501,10 @@ async function loadTrip() {
   // Restore the trip saved before a restart, if it has not ended yet. Otherwise the widget opens the picker.
   const restored = restoreTrip(await readJson<WidgetState>(dataFile()), Date.now());
   if (!restored) return;
-  const { alarmFiredTripId: fired, ...saved } = restored as SavedState;
+  const { alarmFiredTripId: fired, alarmFiredEta: firedEta, ...saved } = restored as SavedState;
   state = { ...saved, thresholds };
   alarmFiredTripId = fired ?? null;
+  alarmFiredEta = firedEta ?? null;
   waitForDelayUntil = Date.now() + DELAY_WAIT_MS; // the saved delay may be old
 }
 
@@ -505,8 +520,8 @@ ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
   // Search returns trips with just origin and destination; fill in the stations between.
   // hydrate keeps the trip id (the widget waits for that id), and returns the trip as-is if offline.
   const mine = ++choice;
-  choosing = true;
   stopAlarm();
+  choosing = true;
   let trip = chosen;
   try {
     if (source.hydrate) trip = await source.hydrate(chosen);
@@ -570,6 +585,7 @@ ipcMain.handle('set-alarm', async (_e, minutes: number) => {
   alarmFiredTripId = null; // let it fire for the current trip under the new setting
   await updatePrefs((p) => ({ ...p, alarmMinutes: nextAlarmMinutes }));
   if (!nextAlarmMinutes) stopAlarm();
+  void saveState().catch(() => {});
   runAlarmCheck();
 });
 ipcMain.handle('test-alarm', () => startAlarm({ stationId: '', name: '', minutes: 0, test: true }));
