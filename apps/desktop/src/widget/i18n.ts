@@ -79,6 +79,13 @@ const he = {
   alarmBefore: 'כמה דקות לפני',
   minutesOpt: (m: number) => `${m} דק׳`,
   alarmSet: (m: number) => `התראה ${m} דק׳ לפני ההגעה`,
+  alarmTest: 'בדיקת הצלצול',
+  alarmTry: 'נסה עכשיו',
+  alarmTitle: (s: string) => `מגיעים ל${s}`,
+  alarmIn: (m: number) => (m === 1 ? 'בעוד כדקה' : `בעוד כ-${m} דק׳`),
+  alarmTestTitle: 'השעון המעורר עובד',
+  alarmTestBody: 'לא שומעים? בדקו שהמחשב לא מושתק.',
+  alarmStop: 'עצור',
 };
 
 type Dict = { [K in keyof typeof he]: (typeof he)[K] extends string ? string : (typeof he)[K] };
@@ -155,6 +162,13 @@ const en: Dict = {
   alarmBefore: 'Minutes before',
   minutesOpt: (m) => `${m} min`,
   alarmSet: (m) => `Alert ${m} min before arrival`,
+  alarmTest: 'Test the alarm',
+  alarmTry: 'Try now',
+  alarmTitle: (s) => `Arriving at ${s}`,
+  alarmIn: (m) => `In about ${m} min`,
+  alarmTestTitle: 'The alarm works',
+  alarmTestBody: 'No sound? Check that the computer is not muted.',
+  alarmStop: 'Stop',
 };
 
 export const DICTS: Record<Lang, Dict> = { he, en };

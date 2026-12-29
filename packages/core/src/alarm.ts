@@ -24,3 +24,11 @@ export function alarmEta(trip: Trip, pos: Position, opts: AlarmOptions = {}): nu
   if (lateBy <= 0) return pos.destinationEta;
   return pos.destinationEta - Math.min(lateBy, (opts.maxEarlyMinutes ?? 10) * MIN);
 }
+
+/**
+ * Whether the alert should ring now: `arrival` (see alarmEta) is at most `minutes` away, and the
+ * estimate on screen (`shownArrival`) has not passed yet, since then the trip is over.
+ */
+export function alarmDue(arrival: number, shownArrival: number, now: number, minutes: number): boolean {
+  return minutes > 0 && arrival - now <= minutes * MIN && shownArrival > now;
+}

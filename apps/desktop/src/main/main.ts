@@ -1,10 +1,10 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, screen, Tray } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, screen, Tray } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import log from 'electron-log';
-import { alarmEta, estimatePosition, nextAction, nextPollDelay, type Realtime, type Trip } from '@rail/core';
+import { alarmDue, alarmEta, estimatePosition, nextAction, nextPollDelay, type Realtime, type Trip } from '@rail/core';
 import { FixtureSource, StrideSource, stationName, type StationInfo, type TripSource } from '@rail/data';
-import type { Prefs, Route, WidgetState } from '../shared';
+import type { Prefs, Ringing, Route, WidgetState } from '../shared';
 import { initUpdates, installUpdate, openDownloadPage, updateState } from './updates';
 import { restoreTrip } from './restore';
 import { createPrefsStore } from './prefs';
@@ -101,33 +101,89 @@ async function saveState() {
 }
 
 function send() {
-  win?.webContents.send('state', state);
+  win?.webContents.send('state', { ...state, ringing });
   updateTrayTitle();
 }
 
-/**
- * Fire the "almost there" alert once, when `arrival` (see alarmEta) is within the chosen number of
- * minutes. `shownArrival` is the estimate on screen: once that has passed too, the trip is over.
- */
-function maybeAlarm(trip: Trip, arrival: number, shownArrival: number, now: number) {
-  if (alarmMinutes <= 0 || trip.id === alarmFiredTripId) return;
-  const minsLeft = (arrival - now) / 60_000;
-  log.info(`[alarm] minsLeft=${minsLeft.toFixed(1)} shownMinsLeft=${((shownArrival - now) / 60_000).toFixed(1)} threshold=${alarmMinutes}`);
-  if (minsLeft > alarmMinutes || shownArrival <= now) return;
-  alarmFiredTripId = trip.id;
-  if (!Notification.isSupported()) {
-    log.warn('[alarm] notifications not supported, cannot alert');
-    return;
+/** Look at the clock this often, so the alarm is never more than a few seconds late. */
+const ALARM_CHECK_MS = 5_000;
+/** Keep the computer from falling asleep for the alarm only from this long before departure. */
+const AWAKE_BEFORE_DEPARTURE_MS = 15 * 60_000;
+
+/** The alarm while it rings. Kept out of `state`, which is saved to disk. */
+let ringing: Ringing | null = null;
+/** The system notification of the alarm. Held here: Electron removes one that is garbage collected. */
+let alarmNote: Notification | null = null;
+let awakeId: number | null = null;
+let lastLoggedMinute: number | null = null;
+/** A train was just chosen and its delay is not known yet: do not ring by the timetable before this time. */
+let waitForDelayUntil = 0;
+const FIRST_DELAY_WAIT_MS = 20_000;
+
+/** Hold off idle sleep: a sleeping computer cannot ring. (Closing the lid still puts it to sleep.) */
+function keepAwake(on: boolean) {
+  if (on === (awakeId != null)) return;
+  if (on) awakeId = powerSaveBlocker.start('prevent-app-suspension');
+  else {
+    powerSaveBlocker.stop(awakeId!);
+    awakeId = null;
   }
-  log.info('[alarm] firing notification');
-  const last = trip.legs[trip.legs.length - 1].stops.at(-1)!;
-  const dest = stationName(last.stationId, last.name, lang);
-  const mins = Math.max(1, Math.round(minsLeft));
-  new Notification({
+  log.info(`[alarm] keep awake: ${on}`);
+}
+
+/**
+ * Ring: the widget itself comes up, over everything, and beeps until the user stops it. A system
+ * notification alone is not enough: Focus, notification settings or a missing permission hide it
+ * without any error, and it makes one short sound.
+ */
+function startAlarm(r: Ringing) {
+  log.info(`[alarm] ringing${r.test ? ' (test)' : `, ${r.minutes} min left`}`);
+  ringing = r;
+  applyWidth();
+  // Without taking the keyboard from the app the user is in.
+  win?.showInactive();
+  keepOnTop();
+  send();
+  if (r.test || !Notification.isSupported()) return;
+  const dest = stationName(r.stationId, r.name, lang);
+  alarmNote = new Notification({
     title: 'Rail Widget',
-    body: lang === 'he' ? `עוד כ-${mins} דק׳ מגיעים ל${dest}` : `About ${mins} min to ${dest}`,
-    silent: false,
-  }).show();
+    body: lang === 'he' ? `עוד כ-${r.minutes} דק׳ מגיעים ל${dest}` : `About ${r.minutes} min to ${dest}`,
+    silent: true, // the widget is already ringing
+  });
+  alarmNote.on('failed', (_e, err) => log.warn('[alarm] system notification failed:', err));
+  alarmNote.on('click', () => showWindow());
+  alarmNote.show();
+}
+
+function stopAlarm() {
+  if (!ringing) return;
+  log.info('[alarm] stopped');
+  ringing = null;
+  alarmNote?.close();
+  alarmNote = null;
+  applyWidth();
+  send();
+}
+
+/** Ring once per trip, when the arrival (see alarmEta) is within the chosen number of minutes. */
+function checkAlarm() {
+  const trip = state.trip;
+  if (!trip || alarmMinutes <= 0 || trip.id === alarmFiredTripId) return keepAwake(ringing != null && !ringing.test);
+  const now = Date.now();
+  const p = estimatePosition(trip, now, state.realtime, state.thresholds);
+  // With old data the alert assumes the train caught up, so it never comes too late.
+  const arrival = alarmEta(trip, p);
+  keepAwake(p.destinationEta > now && trip.legs[0].stops[0].departure! - now < AWAKE_BEFORE_DEPARTURE_MS);
+  const minute = Math.ceil((arrival - now) / 60_000);
+  if (minute !== lastLoggedMinute) {
+    lastLoggedMinute = minute;
+    log.info(`[alarm] minsLeft=${((arrival - now) / 60_000).toFixed(1)} shownMinsLeft=${((p.destinationEta - now) / 60_000).toFixed(1)} threshold=${alarmMinutes}`);
+  }
+  if (now < waitForDelayUntil || !alarmDue(arrival, p.destinationEta, now, alarmMinutes)) return;
+  alarmFiredTripId = trip.id;
+  const last = trip.legs.at(-1)!.stops.at(-1)!;
+  startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((arrival - now) / 60_000)) });
 }
 
 /** Show the countdown next to the menu bar icon (macOS) or in the tray icon's tooltip (Windows). */
@@ -145,8 +201,6 @@ function updateTrayTitle() {
   try {
     const now = Date.now();
     const p = estimatePosition(trip, now, state.realtime, state.thresholds);
-    // With old data the alert assumes the train caught up, so it never comes too late.
-    maybeAlarm(trip, alarmEta(trip, p), p.destinationEta, now);
     // Minutes to the passenger's next action (departure, getting off to change, next train, getting off).
     const a = nextAction(trip, p, state.realtime);
     if (a.kind === 'arrived') return setTrayText('');
@@ -220,6 +274,13 @@ function showWindow() {
   win.focus();
 }
 
+/** Hide the widget. A ringing alarm stops, so it never rings with nothing on screen to stop it. */
+function hideWindow() {
+  stopAlarm();
+  win?.hide();
+}
+const toggleWindow = () => (win?.isVisible() ? hideWindow() : showWindow());
+
 async function createWindow() {
   const saved = await readJson<Electron.Rectangle>(boundsFile());
   const area = screen.getPrimaryDisplay().workArea;
@@ -245,7 +306,14 @@ async function createWindow() {
     hasShadow: !isWin,
     skipTaskbar: true,
     alwaysOnTop: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: false },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: false,
+      // The alarm rings without a click first, and also when the window was hidden.
+      autoplayPolicy: 'no-user-gesture-required',
+      backgroundThrottling: false,
+    },
   });
 
   keepOnTop();
@@ -277,7 +345,7 @@ function createTray() {
   tray = new Tray(icon);
   tray.setToolTip('Rail Widget');
   // On Windows a left click does nothing by default: make it show / hide the widget.
-  if (!isMac) tray.on('click', () => (win?.isVisible() ? win.hide() : showWindow()));
+  if (!isMac) tray.on('click', toggleWindow);
   setInterval(updateTrayTitle, 30_000);
   updateTrayTitle();
   buildTrayMenu();
@@ -289,7 +357,7 @@ function buildTrayMenu() {
   const items: Electron.MenuItemConstructorOptions[] = [
     { label: `Rail Widget ${app.getVersion()}`, enabled: false },
     { type: 'separator' },
-    { label: he ? 'הצג / הסתר' : 'Show / hide', click: () => (win?.isVisible() ? win.hide() : showWindow()) },
+    { label: he ? 'הצג / הסתר' : 'Show / hide', click: toggleWindow },
   ];
   const update = updateState();
   if (update === 'downloaded') {
@@ -315,6 +383,8 @@ async function poll() {
       const rt: Realtime = await source.fetchRealtime(trip);
       if (state.trip === trip) {
         state = { ...state, realtime: rt, checkedAt: Date.now() };
+        waitForDelayUntil = 0;
+        checkAlarm();
         await saveState();
         send();
       }
@@ -362,6 +432,9 @@ ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
   // hydrate keeps the trip id (the widget waits for that id), and returns the trip as-is if offline.
   const trip = source.hydrate ? await source.hydrate(chosen) : chosen;
   state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null };
+  alarmFiredTripId = null; // choosing a train, also the same one again, sets the alarm for it
+  waitForDelayUntil = Date.now() + FIRST_DELAY_WAIT_MS;
+  stopAlarm();
   await saveState();
   send();
   void poll(); // get live data right away
@@ -376,11 +449,17 @@ ipcMain.handle('toggle-favorite', async (_e, route: Route) => updatePrefs((p) =>
 }));
 ipcMain.on('quit', () => app.quit());
 
+/** The ringing alarm needs the full width, also when the widget is minimized. */
+const windowWidth = () => (isMini && !ringing ? MINI_WIDTH : FULL_WIDTH);
+
 function applyMini(mini: boolean) {
   isMini = mini;
+  applyWidth();
+}
+function applyWidth() {
   if (!win) return;
   const b = win.getBounds();
-  const width = mini ? MINI_WIDTH : FULL_WIDTH;
+  const width = windowWidth();
   if (b.width !== width) {
     // Keep the right edge where it is (the widget usually sits at the right of the screen).
     setWinBounds({ x: b.x + b.width - width, y: b.y, width, height: b.height });
@@ -407,15 +486,19 @@ ipcMain.handle('set-alarm', async (_e, minutes: number) => {
   alarmMinutes = nextAlarmMinutes;
   alarmFiredTripId = null; // let it fire for the current trip under the new setting
   await updatePrefs((p) => ({ ...p, alarmMinutes: nextAlarmMinutes }));
-  updateTrayTitle();
+  if (!nextAlarmMinutes) stopAlarm();
+  checkAlarm();
 });
+ipcMain.handle('test-alarm', () => startAlarm({ stationId: '', name: '', minutes: 0, test: true }));
+ipcMain.handle('stop-alarm', stopAlarm);
 ipcMain.handle('clear-trip', async () => {
+  stopAlarm();
   state = { trip: null, realtime: { delays: {}, fetchedAt: null }, thresholds };
   await fs.rm(dataFile(), { force: true });
   send();
 });
 ipcMain.on('request-state', send);
-ipcMain.on('hide', () => win?.hide());
+ipcMain.on('hide', hideWindow);
 
 // Dragging the minimized icon. Done in code rather than with a CSS drag region, which is only a thin
 // ring around a small circle and does not always work in a transparent window on Windows.
@@ -441,7 +524,7 @@ ipcMain.on('resize', (_e, height: number) => {
   const [w, cur] = win.getSize();
   // Width comes from the mode, not from the window: with display scaling (125%, 150%) Windows rounds
   // the bounds, and reusing them on every resize would make the width creep.
-  const width = isMini ? MINI_WIDTH : FULL_WIDTH;
+  const width = windowWidth();
   if (w === width && Math.abs(cur - h) <= 1) return;
   setWinBounds({ width, height: h });
 });
@@ -457,6 +540,15 @@ app.whenReady().then(async () => {
   await createWindow();
   createTray();
   if (process.env.RAIL_TEST === '1') (globalThis as Record<string, unknown>).__railWin = win;
+  setInterval(() => {
+    try {
+      checkAlarm();
+    } catch (err) {
+      log.error('[alarm] check failed:', err);
+    }
+  }, ALARM_CHECK_MS);
+  powerMonitor.on('resume', checkAlarm); // woke up: do not wait for the next check
+  checkAlarm();
   initUpdates({ onChange: buildTrayMenu, he: () => lang === 'he' });
   void poll();
   void prewarm();

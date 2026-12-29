@@ -75,6 +75,14 @@ export function demoBackend(): RailBackend {
     setAlarm: async (minutes) => {
       prefs = { ...prefs, alarmMinutes: minutes };
     },
+    testAlarm: async () => {
+      state = { ...state, ringing: { stationId: '', name: '', minutes: 0, test: true } };
+      emit();
+    },
+    stopAlarm: async () => {
+      state = { ...state, ringing: null };
+      emit();
+    },
     setMini: async (mini) => {
       prefs = { ...prefs, mini };
     },

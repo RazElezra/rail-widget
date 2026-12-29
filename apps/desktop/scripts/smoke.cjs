@@ -186,6 +186,77 @@ async function flowTest(exe) {
 }
 
 /**
+ * The arrival alarm, from a real countdown: a trip that reaches the alert time while the app runs, with
+ * the widget minimized AND hidden. It must come up by itself, beep, and go quiet when stopped.
+ */
+async function alarmTest(exe) {
+  const ud = freshUserData('alarm');
+  fs.writeFileSync(path.join(ud, 'prefs.json'), JSON.stringify({ favorites: [], lang: 'en', mini: true, alarmMinutes: 2 }));
+  // The sample source reports 3 minutes late, so this arrives 2 minutes and 20 seconds from now.
+  const now = Date.now();
+  const arrival = now + 140_000 - 3 * 60_000;
+  const trip = {
+    id: 'alarm-test',
+    legs: [{ trainNumber: 'SAMPLE-1', stops: [
+      { stationId: '17034', name: 'Herzliya', arrival: null, departure: arrival - 20 * 60_000 },
+      { stationId: '17038', name: 'Tel Aviv Center', arrival, departure: null },
+    ] }],
+  };
+  fs.writeFileSync(path.join(ud, 'current-trip.json'), JSON.stringify({ trip, realtime: { delays: { 'SAMPLE-1': 3 }, fetchedAt: now } }));
+  const env = { ...process.env, RAIL_DEMO: '1', RAIL_TEST: '1', RAIL_USER_DATA: ud };
+  delete env.npm_lifecycle_event;
+  const app = await _electron.launch({ executablePath: exe, args: extraArgs(), env, timeout: 60_000 });
+  const page = await app.firstWindow();
+  await page.waitForSelector('.mini', { timeout: 30_000 });
+  const win = () => app.evaluate(() => {
+    const w = globalThis.__railWin;
+    return { visible: w.isVisible(), width: w.getBounds().width, onTop: w.isAlwaysOnTop(), audible: w.webContents.isCurrentlyAudible() };
+  });
+  /** Wait until the page makes sound (or stops); the browser reports it with a small delay. */
+  const audible = async (want) => {
+    for (let i = 0; i < 40; i++) {
+      if ((await win()).audible === want) return true;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return false;
+  };
+  await app.evaluate(() => globalThis.__railWin.hide());
+  let w = await win();
+  check(!w.visible && !w.audible && (await page.locator('.alarm').count()) === 0, 'alarm: hidden and quiet before its time');
+
+  await page.waitForSelector('.alarm', { state: 'attached', timeout: 45_000 });
+  const late = (Date.now() - (now + 20_000)) / 1000;
+  check(late > -1 && late < 8, `alarm: rings on time (${late.toFixed(1)} s after the exact moment)`);
+  check(await audible(true), 'alarm: makes sound');
+  w = await win();
+  check(w.visible && w.onTop, 'alarm: the hidden widget comes up, on top');
+  check(Math.abs(w.width - 300) <= 2, `alarm: opens at full width from the small icon (got ${w.width})`);
+  check(/Tel Aviv/.test(await page.locator('.alarm').innerText()), 'alarm: names the destination');
+  await page.screenshot({ path: path.join(shots, `${process.platform}-07-alarm.png`) });
+  await page.waitForTimeout(6_000);
+  check((await win()).audible, 'alarm: keeps ringing until stopped');
+
+  await page.locator('.alarm-stop').click();
+  await page.waitForSelector('.mini');
+  check(await audible(false), 'alarm: quiet after Stop');
+  await page.waitForTimeout(7_000); // more than one check of the clock
+  w = await win();
+  check((await page.locator('.alarm').count()) === 0 && Math.abs(w.width - 76) <= 2, 'alarm: back to the small icon, and rings once per trip');
+
+  // "Try now" in Settings
+  await page.locator('.bubble').click();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(shots, `${process.platform}-08-alarm-settings.png`) });
+  await page.getByRole('button', { name: 'Try now' }).click();
+  await page.waitForSelector('.alarm');
+  check(await audible(true), 'alarm: "Try now" rings');
+  await page.locator('.alarm-stop').click();
+  check(await audible(false), 'alarm: the test stops too');
+  await app.close();
+}
+
+/**
  * The window opens fully on screen, even when its saved place is not: the small icon parked at the right
  * edge and the app then started at full width (it opened half off the screen), or a screen that is gone.
  */
@@ -269,6 +340,11 @@ async function parentDeathTest(exe) {
     await flowTest(exe);
   } catch (e) {
     check(false, `flow test crashed: ${e.message}`);
+  }
+  try {
+    await alarmTest(exe);
+  } catch (e) {
+    check(false, `alarm test crashed: ${e.message}`);
   }
   try {
     await placementTest(exe);
