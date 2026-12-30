@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { estimatePosition, validateTrip, type Trip } from '@rail/core';
 import {
   delayFromLocation,
+  isWrongPoint,
+  lastKnownDelay,
   readLocations,
   transferTrips,
   mergeOptions,
@@ -249,9 +251,34 @@ describe('reading delay from GPS history (frozen GPS)', () => {
     expect(r.delay).toBe(4);
   });
 
-  it('late leaving the origin: a real delay up to 20 minutes', () => {
-    const locs = history((at) => atStation(0, at), dep(0) - 10 * MIN, dep(0) + 15 * MIN);
-    expect(readLocations(locs, ride)).toMatchObject({ delay: 15, frozen: false });
+  it('a little late leaving the origin: a real delay', () => {
+    const locs = history((at) => atStation(0, at), dep(0) - 10 * MIN, dep(0) + 5 * MIN);
+    expect(readLocations(locs, ride)).toMatchObject({ delay: 5, frozen: false, atOrigin: true });
+  });
+
+  it('"still at the origin" 7 minutes after departure: not believed (the train 38 case)', () => {
+    const locs = history((at) => atStation(0, at), dep(0) - 18 * MIN, dep(0) + 7 * MIN);
+    expect(readLocations(locs, ride)).toMatchObject({ delay: null, frozen: true, atOrigin: true });
+  });
+
+  it('between stations: the delay at the last station it was seen at', () => {
+    const at5 = history((at) => atStation(5, at), arr(5) + 4 * MIN, dep(5) + 4 * MIN, [between(4, arr(5))]);
+    const locs = [between(5, dep(5) + 6 * MIN), between(5, dep(5) + 5.5 * MIN), ...at5];
+    expect(readLocations(locs, ride).delay).toBeNull();
+    expect(lastKnownDelay(locs, ride)).toBe(4);
+    expect(lastKnownDelay([between(5, dep(5) + 6 * MIN)], ride)).toBeNull();
+  });
+
+  it('between stations after a frozen stay nobody saw begin: no invented delay', () => {
+    const locs = [between(5, dep(5) + 62 * MIN), ...history((at) => atStation(5, at), dep(5), dep(5) + 60 * MIN)];
+    expect(lastKnownDelay(locs, ride)).toBeNull();
+  });
+
+  it('a wrong point: at a later station more than 10 minutes early', () => {
+    expect(isWrongPoint(atStation(5, arr(5) - 11 * MIN), ride)).toBe(true);
+    expect(isWrongPoint(atStation(5, arr(5) - 10 * MIN), ride)).toBe(false);
+    expect(isWrongPoint(atStation(0, arr(0) - 60 * MIN), ride)).toBe(false); // waiting at the first station
+    expect(isWrongPoint(between(5, arr(5) - 60 * MIN), ride)).toBe(false);
   });
 
   it('"still at the origin" 30 minutes after departure: frozen GPS, delay unknown', () => {
