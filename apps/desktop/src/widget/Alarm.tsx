@@ -9,7 +9,7 @@ import { useLang, useT } from './i18n';
 export function Alarm({ ringing, onStop }: { ringing: Ringing; onStop: () => void }) {
   const t = useT();
   const lang = useLang();
-  useEffect(() => startAlarmSound(), []);
+  useEffect(() => startAlarmSound(ringing.sound, ringing.volume), [ringing.sound, ringing.volume]);
   return (
     <div className="card alarm" role="alertdialog" aria-labelledby="alarm-title">
       <span className="alarm-bell">

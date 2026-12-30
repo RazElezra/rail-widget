@@ -4,7 +4,7 @@ import path from 'node:path';
 import log from 'electron-log';
 import { alarmDue, alarmEta, alarmPostponed, estimatePosition, nextAction, nextPollDelay, type Realtime, type Trip } from '@rail/core';
 import { FixtureSource, StrideSource, stationName, type StationInfo, type TripSource } from '@rail/data';
-import { ALARM_SOUND_SECONDS, type Prefs, type Ringing, type Route, type WidgetState } from '../shared';
+import { ALARM_SOUND_SECONDS, toAlarmSound, toAlarmVolume, type AlarmSound, type Prefs, type Ringing, type Route, type WidgetState } from '../shared';
 import { initUpdates, installUpdate, openDownloadPage, updateState } from './updates';
 import { restoreTrip } from './restore';
 import { createPrefsStore } from './prefs';
@@ -71,6 +71,8 @@ let isMini = false;
 let lang: 'he' | 'en' = app.getLocale().toLowerCase().startsWith('he') ? 'he' : 'en';
 // Alert this many minutes before the destination (0 = off), and the trip we already alerted for.
 let alarmMinutes = 0;
+let alarmSound: AlarmSound = toAlarmSound(undefined);
+let alarmVolume = toAlarmVolume(undefined);
 let alarmFiredTripId: string | null = null;
 /** The arrival on screen when that alarm rang. */
 let alarmFiredEta: number | null = null;
@@ -228,7 +230,7 @@ function checkAlarm() {
   if (now < waitForDelayUntil && arrival - now > 60_000) return;
   if (!alarmDue(arrival, p.destinationEta, now, alarmMinutes)) return;
   const last = trip.legs.at(-1)!.stops.at(-1)!;
-  startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((p.destinationEta - now) / 60_000)) });
+  startAlarm({ stationId: last.stationId, name: last.name, minutes: Math.max(1, Math.round((p.destinationEta - now) / 60_000)), sound: alarmSound, volume: alarmVolume });
   alarmFiredTripId = trip.id;
   alarmFiredEta = p.destinationEta;
   void saveState().catch(() => {}); // so it does not ring again after a restart
@@ -588,7 +590,17 @@ ipcMain.handle('set-alarm', async (_e, minutes: number) => {
   void saveState().catch(() => {});
   runAlarmCheck();
 });
-ipcMain.handle('test-alarm', () => startAlarm({ stationId: '', name: '', minutes: 0, test: true }));
+ipcMain.handle('set-alarm-sound', async (_e, sound: unknown) => {
+  const next = toAlarmSound(sound);
+  alarmSound = next;
+  await updatePrefs((p) => ({ ...p, alarmSound: next }));
+});
+ipcMain.handle('set-alarm-volume', async (_e, volume: unknown) => {
+  const next = toAlarmVolume(volume);
+  alarmVolume = next;
+  await updatePrefs((p) => ({ ...p, alarmVolume: next }));
+});
+ipcMain.handle('test-alarm', () => startAlarm({ stationId: '', name: '', minutes: 0, sound: alarmSound, volume: alarmVolume, test: true }));
 ipcMain.handle('stop-alarm', stopAlarm);
 ipcMain.handle('clear-trip', async () => {
   choice++;
@@ -641,6 +653,8 @@ app.whenReady().then(async () => {
   const startupPrefs = await readPrefs();
   lang = startupPrefs.lang ?? lang;
   alarmMinutes = validMinutes(startupPrefs.alarmMinutes);
+  alarmSound = toAlarmSound(startupPrefs.alarmSound);
+  alarmVolume = toAlarmVolume(startupPrefs.alarmVolume);
   await createWindow();
   createTray();
   if (process.env.RAIL_TEST === '1') (globalThis as Record<string, unknown>).__railWin = win;
