@@ -226,18 +226,19 @@ describe('realtime data disappearing', () => {
     const ride = makeRide(); // arrives at minute 60
     const trip = makeTrip(ride);
     const { source, locations, setNow } = setup([ride]);
-    locations.set(1, [point(ride, 1, 15)]); // 4 minutes late
+    locations.set(1, [point(ride, 1, 26)]); // 15 minutes late
+    setNow(26);
     let rt = await source.fetchRealtime(trip);
     locations.set(1, []);
     let rang: number | null = null;
-    for (let minute = 17; minute <= 70 && rang == null; minute++) {
+    for (let minute = 27; minute <= 70 && rang == null; minute++) {
       setNow(minute);
       rt = await source.fetchRealtime(trip, rt);
-      const p = estimatePosition(trip, time(minute), rt);
+      const p = estimatePosition(trip, time(minute), rt, { liveForMinutes: 10, estimatedForMinutes: 25 }); // as in the app
       if (alarmDue(alarmEta(trip, p), p.destinationEta, time(minute), 5)) rang = minute;
     }
-    // The delay may be gone by now, so 5 minutes before the timetable, not before 64.
-    expect(rt.delays['100']).toBe(4);
+    // The delay may be gone by now, so 5 minutes before the timetable, not before minute 75.
+    expect(rt.delays['100']).toBe(15);
     expect(rang).toBe(55);
   });
 });
