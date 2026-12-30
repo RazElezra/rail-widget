@@ -80,7 +80,7 @@ describe('a train the feed never shows leaving its first station', () => {
     // Later its points leave the time window too.
     locations.set(1, []);
     setNow(58);
-    expect(await source.fetchRealtime(trip, rt)).toMatchObject({ delays: {}, fetchedAt: null });
+    expect(await source.fetchRealtime(trip, rt)).toEqual({ delays: {}, fetchedAt: null, observedAtByTrain: { '100': null } });
   });
 
   it('is not "on time" when it disappeared before its departure time', async () => {
@@ -118,14 +118,14 @@ describe('a train the feed never shows leaving its first station', () => {
     // Also when it is an older point and the train is between stations now.
     const other = setup([ride]);
     other.locations.set(1, [{ ...point(ride, 1, 15), lat: 32.05 }, point(ride, 2, 14), { ...point(ride, 1, 13), lat: 32.04 }]);
-    expect(await other.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(15) });
+    expect(await other.source.fetchRealtime(makeTrip(ride))).toEqual({ delays: {}, fetchedAt: time(15), observedAtByTrain: { '100': time(15) } });
   });
 
   it('stood too long at the first station, then seen on the way: a position, but no invented delay', async () => {
     const ride = makeRide();
     const { source, locations } = setup([ride]);
     locations.set(1, [{ ...point(ride, 0, 10), lat: 32.05 }, ...standing(ride, -5, 8)]);
-    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(10) });
+    expect(await source.fetchRealtime(makeTrip(ride))).toEqual({ delays: {}, fetchedAt: time(10), observedAtByTrain: { '100': time(10) } });
   });
 
   it('keeps a saved position that has no delay after a restart', async () => {
@@ -152,7 +152,7 @@ describe('a train the feed never shows leaving its first station', () => {
     const ride = makeRide();
     const { source, locations } = setup([ride]);
     locations.set(1, [{ ...point(ride, 1, 15), lat: 32.15 }]);
-    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(15) });
+    expect(await source.fetchRealtime(makeTrip(ride))).toEqual({ delays: {}, fetchedAt: time(15), observedAtByTrain: { '100': time(15) } });
   });
 });
 
