@@ -88,7 +88,8 @@ export function estimatePosition(trip: Trip, now: number, realtime: Realtime, op
   const tripProgress = clamp01((now - start) / (destinationEta - start));
 
   // The feed runs many minutes behind, so the expected time can pass while the train is still on its way.
-  const arrivalSeen = realtime.fetchedAt != null && realtime.fetchedAt >= destinationEta && now >= destinationEta;
+  // Only a train that was seen at the destination has arrived.
+  const arrivalSeen = raw.state === 'arrived' && realtime.arrivalSeen === true;
 
   const pos: Position = { ...raw, confidence, staleMinutes, tripProgress, destinationEta, arrivalSeen };
 

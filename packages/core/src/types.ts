@@ -35,6 +35,8 @@ export interface Realtime {
   fetchedAt: number | null;
   /** GPS observation times per train number. Optional for older saved readings and other sources. */
   observedAtByTrain?: Record<string, number | null>;
+  /** The last train was seen at the destination, or after it. Missing = not seen there. */
+  arrivalSeen?: boolean;
 }
 
 export type Confidence = 'live' | 'estimated' | 'uncertain';

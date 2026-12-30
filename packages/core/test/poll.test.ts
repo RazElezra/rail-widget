@@ -24,7 +24,7 @@ describe('nextPollDelay', () => {
     // 17 minutes before departure: next check 2 min (when it becomes "close") + 1 min, not 5.
     expect(nextPollDelay(trip, T0 - 17 * MIN)).toBe(3 * MIN);
   });
-  it('keeps polling a little after arrival', () => expect(nextPollDelay(trip, T0 + 35 * MIN)).toBe(MIN));
-  it('stops after arrival + grace', () => expect(nextPollDelay(trip, T0 + 41 * MIN)).toBeNull());
-  it('a late train is polled longer', () => expect(nextPollDelay(trip, T0 + 41 * MIN, 8)).toBe(MIN));
+  it('keeps polling a little after arrival', () => expect(nextPollDelay(trip, T0 + 49 * MIN)).toBe(MIN));
+  it('stops after arrival + grace', () => expect(nextPollDelay(trip, T0 + 51 * MIN)).toBeNull());
+  it('a late train is polled longer', () => expect(nextPollDelay(trip, T0 + 51 * MIN, 8)).toBe(MIN));
 });

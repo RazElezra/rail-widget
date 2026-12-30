@@ -28,8 +28,8 @@ describe('pollWarningMinutes', () => {
   });
 
   it('does not warn when polling intentionally stops after arrival', () => {
-    expect(nextPollDelay(trip, NOW + 101 * MIN)).toBeNull();
-    expect(pollWarningMinutes({ checkedAt: NOW + 101 * MIN }, NOW + 180 * MIN)).toBeNull();
+    expect(nextPollDelay(trip, NOW + 111 * MIN)).toBeNull();
+    expect(pollWarningMinutes({ checkedAt: NOW + 111 * MIN }, NOW + 180 * MIN)).toBeNull();
   });
 
   it('keeps the three-minute grace period after the last success', () => {
@@ -65,12 +65,12 @@ describe('pollWarningMinutes', () => {
   });
 });
 
-function renderWarning(checkedAt: number | null, pollFailedSince: number | null | undefined, lang: Lang = 'en', now = NOW, fetchedAt = NOW - 40 * MIN) {
+function renderWarning(checkedAt: number | null, pollFailedSince: number | null | undefined, lang: Lang = 'en', now = NOW, fetchedAt = NOW - 40 * MIN, arrivalSeen = false) {
   const noop = () => {};
   return renderToStaticMarkup(createElement(LangContext.Provider, { value: lang },
     createElement(Widget, {
       trip, now, checkedAt, pollFailedSince,
-      realtime: { delays: {}, fetchedAt },
+      realtime: { delays: {}, fetchedAt, arrivalSeen },
       onHide: noop, onChange: noop, onEnd: noop, onQuit: noop, onMinimize: noop,
       theme: 'classic', onTheme: noop, dark: true, onDark: noop, alarmMinutes: 0, onAlarm: noop,
       alarmSound: 'bells', onAlarmSound: noop, alarmVolume: 70, onAlarmVolume: noop, onTestAlarm: noop,
@@ -114,8 +114,12 @@ describe('the expected arrival time has passed', () => {
     expect(html).toContain(DICTS[lang].checkSign);
   });
 
-  it('says it once the live data covers the arrival', () => {
-    const html = renderWarning(at, null, 'en', at, at);
+  it('does not say it when the live data still shows the train on its way', () => {
+    expect(renderWarning(at, null, 'en', at, at)).not.toContain(DICTS.en.arrivedAt('Destination'));
+  });
+
+  it('says it once the train was seen there', () => {
+    const html = renderWarning(at, null, 'en', at, at, true);
     expect(html).toContain(DICTS.en.arrivedAt('Destination'));
     expect(html).not.toContain(DICTS.en.checkSign);
   });

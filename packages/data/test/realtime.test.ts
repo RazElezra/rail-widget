@@ -85,6 +85,90 @@ describe('a train leaving a station, still near it (train 662, 30 Dec)', () => {
   });
 });
 
+describe('a train that stopped away from the point of the station', () => {
+  const near = (ride: RideStopRow[], minute: number, meters: number) => ({ ...point(ride, 1, minute), lat: 32.1 + meters / 111_195 });
+  const standing = (ride: RideStopRow[], from: number, to: number, meters: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => near(ride, to - i, meters));
+
+  it.each([120, 200, 300])('stands %i m past it: the delay grows while it stands, and stays when it leaves', async (m) => {
+    const ride = makeRide(); // should leave the second station at minute 11
+    const { source, locations, setNow } = setup([ride]);
+    const stay = [...standing(ride, 11, 18, m), near(ride, 10, 20), near(ride, 8, -3000)];
+    locations.set(1, stay);
+    setNow(19);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 7 }, fetchedAt: time(18) });
+    const left = setup([ride]);
+    left.locations.set(1, [near(ride, 19, m + 150), ...stay]);
+    left.setNow(20);
+    expect(await left.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 7 }, fetchedAt: time(19) });
+    left.locations.set(1, [near(ride, 20, 2000), near(ride, 19, m + 150), ...stay]);
+    left.setNow(21);
+    expect(await left.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 7 }, fetchedAt: time(20) });
+  });
+
+  it('GPS stuck 300 m after the station: an old position, not a fresh one', async () => {
+    const ride = makeRide();
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [...standing(ride, 12, 52, 300), near(ride, 11, 0), near(ride, 10, 0), near(ride, 8, -3000)]);
+    setNow(53);
+    expect((await source.fetchRealtime(makeTrip(ride))).fetchedAt).toBe(time(12));
+  });
+});
+
+describe('seen at the destination', () => {
+  const between = (ride: RideStopRow[], minute: number, lat: number) => ({ ...point(ride, 1, minute), lat });
+
+  it('not while the train is still on its way after the expected time', async () => {
+    const ride = makeRide(); // destination at minute 60
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [between(ride, 62, 32.18), between(ride, 61, 32.17), point(ride, 1, 11), point(ride, 1, 10)]);
+    setNow(63);
+    const trip = makeTrip(ride);
+    const rt = await source.fetchRealtime(trip);
+    expect(rt).not.toHaveProperty('arrivalSeen');
+    expect(estimatePosition(trip, time(63), rt)).toMatchObject({ state: 'arrived', arrivalSeen: false });
+  });
+
+  it('from the first point there, also after the train moved on, left the feed, or the app restarted', async () => {
+    const ride = makeRide();
+    const trip = makeTrip(ride);
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [point(ride, 2, 62), between(ride, 61, 32.18)]);
+    setNow(65);
+    const rt = await source.fetchRealtime(trip);
+    expect(rt.arrivalSeen).toBe(true);
+    expect(estimatePosition(trip, time(65), rt)).toMatchObject({ state: 'arrived', arrivalSeen: true });
+    locations.set(1, [between(ride, 64, 32.25), point(ride, 2, 62)]);
+    expect((await source.fetchRealtime(trip, rt)).arrivalSeen).toBe(true);
+    locations.set(1, []);
+    expect((await source.fetchRealtime(trip, rt)).arrivalSeen).toBe(true);
+    expect((await setup([ride]).source.fetchRealtime(trip, rt)).arrivalSeen).toBe(true);
+  });
+
+  it('getting off on the way: that station counts, the one before it does not', async () => {
+    const ride = makeRide(1, [0, 11, 30, 60]);
+    const trip = makeTrip(ride);
+    trip.legs[0].stops = trip.legs[0].stops.slice(0, 3).map((s, i) => (i === 2 ? { ...s, departure: null } : s));
+    const { source, locations, setNow } = setup([ride]);
+    setNow(33);
+    locations.set(1, [point(ride, 1, 31)]);
+    expect(await source.fetchRealtime(trip)).not.toHaveProperty('arrivalSeen');
+    locations.set(1, [point(ride, 2, 32), point(ride, 1, 31)]);
+    expect((await source.fetchRealtime(trip)).arrivalSeen).toBe(true);
+  });
+
+  it('with a change: the end of the first train is not the destination', async () => {
+    const a = makeRide(1, [0, 11, 20]);
+    const b = makeRide(2, [25, 36, 60]);
+    const trip = makeTrip(a);
+    trip.legs.push(makeTrip(b).legs[0]);
+    const { source, locations, setNow } = setup([a, b]);
+    setNow(23);
+    locations.set(1, [point(a, 2, 21)]);
+    expect(await source.fetchRealtime(trip)).not.toHaveProperty('arrivalSeen');
+  });
+});
+
 describe('a train the feed never shows leaving its first station', () => {
   const standing = (ride: RideStopRow[], from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, i) => point(ride, 0, to - i));

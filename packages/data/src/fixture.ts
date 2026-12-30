@@ -59,6 +59,7 @@ export class FixtureSource implements TripSource {
   async fetchRealtime(trip: Trip): Promise<Realtime> {
     const delays: Record<string, number> = {};
     for (const leg of trip.legs) delays[leg.trainNumber] = this.delayMinutes;
-    return { delays, fetchedAt: Date.now() };
+    const over = Date.now() >= trip.legs.at(-1)!.stops.at(-1)!.arrival! + this.delayMinutes * 60_000;
+    return { delays, fetchedAt: Date.now(), ...(over ? { arrivalSeen: true } : {}) };
   }
 }

@@ -9,7 +9,7 @@ export interface PollPlan {
   idleMs?: number;
   /** Departure further than this counts as "far". */
   farMinutes?: number;
-  /** Keep polling this long after scheduled arrival (delays), then stop. */
+  /** Keep polling this long after the expected arrival, then stop. The feed runs up to 16 minutes behind. */
   graceMinutes?: number;
 }
 
@@ -22,7 +22,7 @@ export function nextPollDelay(trip: Trip, now: number, delayMinutes = 0, plan: P
   const active = plan.activeMs ?? MIN;
   const idle = plan.idleMs ?? 5 * MIN;
   const far = (plan.farMinutes ?? 15) * MIN;
-  const grace = (plan.graceMinutes ?? 10) * MIN;
+  const grace = (plan.graceMinutes ?? 20) * MIN;
   const departure = trip.legs[0].stops[0].departure!;
   const lastLeg = trip.legs[trip.legs.length - 1];
   const arrival = lastLeg.stops[lastLeg.stops.length - 1].arrival! + Math.max(0, delayMinutes) * MIN;
