@@ -385,12 +385,13 @@ export function isWrongPoint(loc: VehicleLocationRow, ride: RideStopRow[]): bool
   return near > 0 && t(ride[near].arrival_time) - t(loc.recorded_at_time) > TOO_EARLY_MIN * MIN;
 }
 
-/** The delay at the last station the train was seen at, for a train that is between stations now. */
+/** The delay at the last station that tells it, when the newest point does not (between stations, frozen GPS). */
 export function lastKnownDelay(locs: VehicleLocationRow[], ride: RideStopRow[]): number | null {
-  let i = 1;
+  let i = 0;
   while (i < locs.length) {
     const station = stationAt(locs[i], ride);
-    if (station >= 0) {
+    // The newest point was read already, and gave no delay: its stay is skipped too.
+    if (i > 0 && station >= 0) {
       const { delay } = readLocations(locs.slice(i), ride);
       if (delay != null) return delay;
     }

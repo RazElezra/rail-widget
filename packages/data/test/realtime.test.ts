@@ -128,6 +128,14 @@ describe('a train the feed never shows leaving its first station', () => {
     expect(await source.fetchRealtime(makeTrip(ride))).toEqual({ delays: {}, fetchedAt: time(10), observedAtByTrain: { '100': time(10) } });
   });
 
+  it('frozen at a station on the way, arrival not seen: no invented delay', async () => {
+    const ride = makeRide(); // at the second station from minute 10 to 11
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, Array.from({ length: 13 }, (_, i) => point(ride, 1, 22 - i))); // minutes 10 to 22
+    setNow(24);
+    expect(await source.fetchRealtime(makeTrip(ride))).toEqual({ delays: {}, fetchedAt: time(10), observedAtByTrain: { '100': time(10) } });
+  });
+
   it('keeps a saved position that has no delay after a restart', async () => {
     const saved = { delays: {}, fetchedAt: time(15), observedAtByTrain: { '100': time(15) } };
     expect(await setup().source.fetchRealtime(makeTrip(makeRide(), '100'), saved)).toEqual(saved);
