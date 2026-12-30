@@ -4,12 +4,26 @@ import type { StationInfo } from '@rail/data';
 /** The alarm sounds at most this long. The card stays on screen until the user stops it. */
 export const ALARM_SOUND_SECONDS = 180;
 
+/** The alarm sounds to choose from, in menu order. The first one is the default. */
+export const ALARM_SOUNDS = ['bells', 'melody', 'waves', 'beep'] as const;
+export type AlarmSound = (typeof ALARM_SOUNDS)[number];
+/** A saved or received choice; anything unknown becomes the default. */
+export const toAlarmSound = (v: unknown): AlarmSound => ALARM_SOUNDS.find((s) => s === v) ?? ALARM_SOUNDS[0];
+
+/** Alarm volume in percent. It never goes down to silence: turning the alarm off is a separate switch. */
+export const ALARM_VOLUME = { min: 20, max: 100, step: 10, initial: 70 };
+/** A saved or received volume, kept inside the range; anything that is not a number becomes the default. */
+export const toAlarmVolume = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(ALARM_VOLUME.max, Math.max(ALARM_VOLUME.min, Math.round(v))) : ALARM_VOLUME.initial;
+
 /** The arrival alarm while it rings. */
 export interface Ringing {
   stationId: string;
   name: string;
   /** Minutes to the destination when it started. */
   minutes: number;
+  sound: AlarmSound;
+  volume: number;
   /** Started from "Test the alarm" in Settings. */
   test?: boolean;
 }
@@ -43,6 +57,10 @@ export interface Prefs {
   theme?: 'classic' | 'glass';
   /** Alert this many minutes before reaching the destination. 0 or unset = off. */
   alarmMinutes?: number;
+  /** What the alarm sounds like. Unset = the default. */
+  alarmSound?: AlarmSound;
+  /** Alarm volume in percent. Unset = the default. */
+  alarmVolume?: number;
 }
 
 /** Everything the UI needs from the backend: Electron main (via preload) or the browser demo. */
@@ -64,6 +82,10 @@ export interface RailBackend {
   setTheme(theme: 'classic' | 'glass'): Promise<void>;
   /** Alert this many minutes before the destination; 0 turns it off. */
   setAlarm(minutes: number): Promise<void>;
+  /** Remember the chosen alarm sound. */
+  setAlarmSound(sound: AlarmSound): Promise<void>;
+  /** Remember the alarm volume, in percent. */
+  setAlarmVolume(volume: number): Promise<void>;
   /** Ring now, to hear and see what the alarm does. */
   testAlarm(): Promise<void>;
   /** Stop the ringing alarm. */

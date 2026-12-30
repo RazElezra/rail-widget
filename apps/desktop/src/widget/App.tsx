@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Trip } from '@rail/core';
-import type { WidgetState } from '../shared';
+import { toAlarmSound, toAlarmVolume, type AlarmSound, type WidgetState } from '../shared';
 import { demoBackend } from './backend';
 import { Picker } from './Picker';
 import { Widget } from './Widget';
@@ -21,6 +21,8 @@ export function App() {
   const [mini, setMiniState] = useState(false);
   const [theme, setThemeState] = useState<'classic' | 'glass'>('classic');
   const [alarmMinutes, setAlarmState] = useState(0);
+  const [alarmSound, setAlarmSoundState] = useState<AlarmSound>(toAlarmSound(undefined));
+  const [alarmVolume, setAlarmVolumeState] = useState(toAlarmVolume(undefined));
   // Id of a trip just chosen in the picker, until the backend confirms it.
   const pending = useRef<string | null>(null);
 
@@ -41,6 +43,8 @@ export function App() {
       if (p.mini) setMiniState(true);
       if (p.theme) setThemeState(p.theme);
       if (p.alarmMinutes) setAlarmState(p.alarmMinutes);
+      setAlarmSoundState(toAlarmSound(p.alarmSound));
+      setAlarmVolumeState(toAlarmVolume(p.alarmVolume));
     });
     const id = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(id);
@@ -71,6 +75,14 @@ export function App() {
   const changeAlarm = (minutes: number) => {
     setAlarmState(minutes);
     void backend.setAlarm(minutes);
+  };
+  const changeAlarmSound = (sound: AlarmSound) => {
+    setAlarmSoundState(sound);
+    void backend.setAlarmSound(sound);
+  };
+  const changeAlarmVolume = (volume: number) => {
+    setAlarmVolumeState(volume);
+    void backend.setAlarmVolume(volume);
   };
 
   // Keep the window exactly as tall as the card, whenever its size changes (also for changes inside a
@@ -141,6 +153,10 @@ export function App() {
       onTheme={changeTheme}
       alarmMinutes={alarmMinutes}
       onAlarm={changeAlarm}
+      alarmSound={alarmSound}
+      onAlarmSound={changeAlarmSound}
+      alarmVolume={alarmVolume}
+      onAlarmVolume={changeAlarmVolume}
       onTestAlarm={() => void backend.testAlarm()}
     />
     </LangContext.Provider>

@@ -262,6 +262,22 @@ async function alarmTest(exe) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, `${process.platform}-08-alarm-settings.png`) });
+  // Choosing a sound plays a little of it by itself, and is remembered.
+  await page.getByLabel('Sound').selectOption('melody');
+  check(await audible(true), 'alarm: choosing a sound plays it');
+  check(await audible(false), 'alarm: the sample ends by itself');
+  // The quietest volume must still be heard.
+  await page.getByLabel('Volume').fill('20');
+  check(await audible(true), 'alarm: moving the volume plays the sound');
+  // Moved again near the end of the sample: it goes on from there.
+  await page.waitForTimeout(2_500);
+  await page.getByLabel('Volume').fill('30');
+  await page.waitForTimeout(2_500);
+  check((await win()).audible, 'alarm: the sample goes on while the volume changes');
+  await page.getByLabel('Volume').fill('20');
+  check(await audible(false), 'alarm: that sample ends too');
+  check(JSON.parse(fs.readFileSync(path.join(ud, 'prefs.json'), 'utf8')).alarmVolume === 20, 'alarm: the volume is saved');
+  check(JSON.parse(fs.readFileSync(path.join(ud, 'prefs.json'), 'utf8')).alarmSound === 'melody', 'alarm: the chosen sound is saved');
   await page.getByRole('button', { name: 'Try now' }).click();
   await page.waitForSelector('.alarm');
   check(await audible(true), 'alarm: "Try now" rings');
