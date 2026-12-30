@@ -344,3 +344,35 @@ describe('realtime data disappearing', () => {
     expect(rang).toBe(55);
   });
 });
+
+describe('the server was down when the train was chosen', () => {
+  it('fills in the stations between once it answers', async () => {
+    const ride = makeRide();
+    const full = makeTrip(ride);
+    const { source } = setup([ride]);
+    const trip: Trip = { ...full, legs: [{ ...full.legs[0], stops: [full.legs[0].stops[0], full.legs[0].stops[2]] }] };
+    await source.fetchRealtime(trip);
+    expect(trip.legs[0].stops.map((s) => s.stationId)).toEqual(['10', '11', '12']);
+    expect(trip.legs[0].stops[0].arrival).toBeNull();
+    expect(trip.legs[0].stops[2].departure).toBeNull();
+  });
+});
+
+describe('search after midnight', () => {
+  const firstDayAsked = async (when: string) => {
+    const days: (string | null)[] = [];
+    const get = async (url: string) => {
+      days.push(new URL(url).searchParams.get('gtfs_stop__date_from'));
+      return [];
+    };
+    await new StrideSource('https://stride.test', get).searchTrips('17016', '17038', new Date(when));
+    return days[0];
+  };
+  it('also asks for trains that left before midnight, which belong to the day before', async () => {
+    expect(await firstDayAsked('2026-12-29T00:30:00+02:00')).toBe('2026-12-28');
+    expect(await firstDayAsked('2026-12-29T04:00:00+02:00')).toBe('2026-12-28');
+  });
+  it('asks only for the same day in the daytime', async () => {
+    expect(await firstDayAsked('2026-12-29T08:00:00+02:00')).toBe('2026-12-29');
+  });
+});

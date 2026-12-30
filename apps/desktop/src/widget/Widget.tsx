@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ALARM_SOUNDS, ALARM_VOLUME, toAlarmSound, type AlarmSound } from '../shared';
 import { previewAlarmSound, type AlarmPreview } from './alarmSound';
 import { compareRef, estimatePosition, type EstimateOptions, type Position, type Realtime, type StopRef, type Trip } from '@rail/core';
@@ -148,7 +148,7 @@ export function Widget({
   };
   const t = useT();
   const lang = useLang();
-  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jerusalem' });
   const nm = (code: string, fallback: string) => stationName(code, fallback, lang);
   const p = estimatePosition(trip, now, realtime, thresholds);
   const stop = (r: StopRef) => trip.legs[r.leg].stops[r.stop];
@@ -190,6 +190,11 @@ export function Widget({
   const rangeFrac = range && { a: frac(rows.find((r) => compareRef(r.ref, range.from) === 0)?.time ?? t0), b: frac(rows.find((r) => compareRef(r.ref, range.to) === 0)?.time ?? t1) };
 
   const late = delay != null && delay > 0;
+  // A long list scrolls inside the card: open it where the train is.
+  const showHere = useCallback((list: HTMLOListElement | null) => {
+    const here = list && Array.from(list.querySelectorAll<HTMLElement>('li.done')).at(-1);
+    if (here) list.scrollTop = here.offsetTop - list.offsetTop - 40;
+  }, []);
   const warningMinutes = pollWarningMinutes({ checkedAt, pollFailedSince }, now);
   return (
     <div className="card w">
@@ -343,7 +348,7 @@ export function Widget({
       </div>
 
       {expanded && (
-        <ol className="stops">
+        <ol className="stops" ref={showHere}>
           {rows.map((row) => {
             const passed = compareRef(row.ref, at) <= 0;
             const here = compareRef(row.ref, at) === 0 && p.state !== 'arrived' && !range;
