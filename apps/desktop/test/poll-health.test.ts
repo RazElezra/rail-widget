@@ -82,7 +82,7 @@ describe('rendered update warning', () => {
   it('does not label healthy idle polling or stale GPS as a connection failure', () => {
     const html = renderWarning(NOW - 4 * MIN, undefined);
     expect(html).not.toContain('class="warn"');
-    expect(html).toContain('Uncertain');
+    expect(html).toContain('No recent position');
   });
 
   it.each<Lang>(['en', 'he'])('shows update failures in %s without claiming the internet is disconnected', (lang) => {
@@ -100,6 +100,6 @@ describe('rendered update warning', () => {
   it('removes the warning on recovery while leaving GPS freshness unchanged', () => {
     const html = renderWarning(NOW, null);
     expect(html).not.toContain('class="warn"');
-    expect(html).toContain('Uncertain');
+    expect(html).toContain('No recent position');
   });
 });

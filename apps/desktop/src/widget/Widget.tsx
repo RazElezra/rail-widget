@@ -74,7 +74,7 @@ function freshness(t: T, p: Position): string {
   if (p.staleMinutes == null) return t.scheduleOnly;
   if (p.staleMinutes < 1) return t.fresh;
   const ago = t.ago(Math.round(p.staleMinutes));
-  return p.confidence === 'live' ? ago : p.confidence === 'estimated' ? t.estimated(ago) : t.uncertain(ago);
+  return p.confidence === 'live' ? ago : p.confidence === 'estimated' ? t.estimated(ago) : t.noRecent;
 }
 
 export function Widget({
