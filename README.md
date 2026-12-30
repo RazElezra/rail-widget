@@ -99,6 +99,8 @@ Screenshots are from the built-in demo (dark mode): real stations, sample times.
 4. Minimize it with the button next to × in the header: it becomes a small round icon with the minutes until you get off (or change trains). Click the icon to open it again; press and drag it to move it anywhere.
 5. **Alarm:** in *Settings* (the cog) turn on *Alert before arrival* and choose how many minutes before. The widget comes up and rings until you press *Stop* (the sound ends by itself after 3 minutes). Under *Sound* choose bells, a melody, waves (all three start quietly and grow louder) or a loud beep; choosing one plays a little of it. The *Volume* bar sets how loud the alarm gets. *Try now* rings at once. The computer must be open and not muted.
 
+The widget is dark; turn off *Dark mode* in *Settings* for light colors.
+
 Switch language with the **עב / EN** button in the picker. The first time, the app follows your system language.
 
 **Closing and updating**

@@ -262,6 +262,13 @@ async function alarmTest(exe) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, `${process.platform}-08-alarm-settings.png`) });
+  // Dark unless switched off, whatever the computer uses (Playwright asks for light).
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  check((await scheme()) === 'dark', 'settings: dark by default');
+  await page.getByLabel('Dark mode').click();
+  check((await scheme()) === 'light', 'settings: light when dark mode is off');
+  await page.screenshot({ path: path.join(shots, `${process.platform}-09-light-settings.png`) });
+  check(JSON.parse(fs.readFileSync(path.join(ud, 'prefs.json'), 'utf8')).dark === false, 'settings: light is saved');
   // Choosing a sound plays a little of it by itself, and is remembered.
   await page.getByLabel('Sound').selectOption('melody');
   check(await audible(true), 'alarm: choosing a sound plays it');
@@ -291,6 +298,7 @@ async function alarmTest(exe) {
   const page2 = await again.firstWindow();
   await page2.waitForSelector('.mini, .card', { timeout: 30_000 });
   await page2.waitForTimeout(7_000);
+  check((await page2.evaluate(() => getComputedStyle(document.documentElement).colorScheme)) === 'light', 'settings: still light after a restart');
   check(Date.now() < arrival + 3 * 60_000 && (await page2.locator('.alarm').count()) === 0, 'alarm: does not ring again after a restart');
   await again.close();
 }

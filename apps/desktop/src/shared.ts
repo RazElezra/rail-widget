@@ -55,6 +55,8 @@ export interface Prefs {
   mini?: boolean;
   /** Look of the widget: the default macOS panel, or the translucent Golden Gate style. */
   theme?: 'classic' | 'glass';
+  /** Dark colors. Unset = on; the computer's own setting is not followed. */
+  dark?: boolean;
   /** Alert this many minutes before reaching the destination. 0 or unset = off. */
   alarmMinutes?: number;
   /** What the alarm sounds like. Unset = the default. */
@@ -80,6 +82,8 @@ export interface RailBackend {
   setLang(lang: 'he' | 'en'): Promise<void>;
   /** Remember the chosen look (classic / Golden Gate glass). */
   setTheme(theme: 'classic' | 'glass'): Promise<void>;
+  /** Remember dark (true) or light (false) colors. */
+  setDark(dark: boolean): Promise<void>;
   /** Alert this many minutes before the destination; 0 turns it off. */
   setAlarm(minutes: number): Promise<void>;
   /** Remember the chosen alarm sound. */

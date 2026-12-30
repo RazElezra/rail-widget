@@ -580,6 +580,9 @@ ipcMain.handle('set-lang', async (_e, l: 'he' | 'en') => {
 ipcMain.handle('set-theme', async (_e, theme: 'classic' | 'glass') => {
   await updatePrefs((p) => ({ ...p, theme }));
 });
+ipcMain.handle('set-dark', async (_e, dark: boolean) => {
+  await updatePrefs((p) => ({ ...p, dark }));
+});
 const validMinutes = (m: unknown) => (typeof m === 'number' && Number.isFinite(m) && m > 0 ? Math.round(m) : 0);
 ipcMain.handle('set-alarm', async (_e, minutes: number) => {
   const nextAlarmMinutes = validMinutes(minutes);

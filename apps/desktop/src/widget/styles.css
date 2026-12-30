@@ -1,6 +1,6 @@
 /* A small native macOS panel: system font and colours, hairline borders, one large number. */
 :root {
-  color-scheme: light dark;
+  color-scheme: dark; /* picks the side of every light-dark() below */
   --card: light-dark(#fbfbfd, #1f2023);
   --ink: light-dark(#1d1d1f, #f2f2f4);
   --ink2: light-dark(#5e5e66, #a8a8b0);
@@ -13,6 +13,7 @@
   --red: light-dark(#d70015, #ff453a);
   --orange: light-dark(#c25f00, #ff9f0a);
 }
+:root[data-mode="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: transparent; }
 /* flow-root: the card's margins count in body.scrollHeight, which sizes the window */

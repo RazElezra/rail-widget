@@ -13,6 +13,7 @@ const bridge: RailBackend = {
   toggleFavorite: (route) => ipcRenderer.invoke('toggle-favorite', route),
   setLang: (lang) => ipcRenderer.invoke('set-lang', lang),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
+  setDark: (dark) => ipcRenderer.invoke('set-dark', dark),
   setAlarm: (minutes) => ipcRenderer.invoke('set-alarm', minutes),
   setAlarmSound: (sound) => ipcRenderer.invoke('set-alarm-sound', sound),
   setAlarmVolume: (volume) => ipcRenderer.invoke('set-alarm-volume', volume),

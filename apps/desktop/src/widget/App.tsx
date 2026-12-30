@@ -20,6 +20,7 @@ export function App() {
   const [lang, setLangState] = useState<Lang>(defaultLang());
   const [mini, setMiniState] = useState(false);
   const [theme, setThemeState] = useState<'classic' | 'glass'>('classic');
+  const [dark, setDarkState] = useState(true);
   const [alarmMinutes, setAlarmState] = useState(0);
   const [alarmSound, setAlarmSoundState] = useState<AlarmSound>(toAlarmSound(undefined));
   const [alarmVolume, setAlarmVolumeState] = useState(toAlarmVolume(undefined));
@@ -42,6 +43,7 @@ export function App() {
       if (p.lang) setLangState(p.lang);
       if (p.mini) setMiniState(true);
       if (p.theme) setThemeState(p.theme);
+      setDarkState(p.dark !== false);
       if (p.alarmMinutes) setAlarmState(p.alarmMinutes);
       setAlarmSoundState(toAlarmSound(p.alarmSound));
       setAlarmVolumeState(toAlarmVolume(p.alarmVolume));
@@ -60,6 +62,11 @@ export function App() {
     if (theme === 'glass') document.documentElement.dataset.skin = 'glass';
     else delete document.documentElement.dataset.skin;
   }, [theme]);
+  // Dark is the stylesheet's default.
+  useLayoutEffect(() => {
+    if (dark) delete document.documentElement.dataset.mode;
+    else document.documentElement.dataset.mode = 'light';
+  }, [dark]);
   const setMini = (m: boolean) => {
     setMiniState(m);
     void backend.setMini(m);
@@ -71,6 +78,10 @@ export function App() {
   const changeTheme = (t: 'classic' | 'glass') => {
     setThemeState(t);
     void backend.setTheme(t);
+  };
+  const changeDark = (d: boolean) => {
+    setDarkState(d);
+    void backend.setDark(d);
   };
   const changeAlarm = (minutes: number) => {
     setAlarmState(minutes);
@@ -151,6 +162,8 @@ export function App() {
       checkedAt={state.checkedAt}
       theme={theme}
       onTheme={changeTheme}
+      dark={dark}
+      onDark={changeDark}
       alarmMinutes={alarmMinutes}
       onAlarm={changeAlarm}
       alarmSound={alarmSound}
