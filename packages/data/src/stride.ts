@@ -304,6 +304,7 @@ export interface LocationReading {
 
 /**
  * Where a train that is moving now last stood during its stay at this station (index in `locs`, newest first).
+ * A stop farther out than it is now was on the way in, and does not count.
  * `place`: distance from the station. Trains stop up to 300 m from the station's point, so standing comes first,
  * and only without it (one point a minute can miss a short stop) the point nearest to the station.
  */
@@ -311,7 +312,7 @@ function lastStop(locs: VehicleLocationRow[], place: (l: VehicleLocationRow) => 
   const same = (a: VehicleLocationRow, b: VehicleLocationRow) => distanceM(a.lat, a.lon, b.lat, b.lon) <= SAME_PLACE_M;
   let nearest = 0;
   for (let i = 1; i < locs.length && place(locs[i]) <= AT_STATION_M; i++) {
-    if (!same(locs[i], locs[0]) && locs[i + 1] && same(locs[i], locs[i + 1])) return i;
+    if (place(locs[0]) - place(locs[i]) > SAME_PLACE_M && locs[i + 1] && same(locs[i], locs[i + 1])) return i;
     if (place(locs[i]) < place(locs[nearest])) nearest = i;
   }
   return nearest;

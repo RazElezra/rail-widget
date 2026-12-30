@@ -20,31 +20,37 @@ const trip: Trip = {
   legs: [{ trainNumber: '634', stops: [stop('Rishon', null, '10:34'), stop('Yavne', '10:42', null)] }],
 };
 const opts = { liveForMinutes: 10, estimatedForMinutes: 25 };
-const eta = (now: number, delay: number, readAgoMin: number | null) =>
-  alarmEta(trip, estimatePosition(trip, now, { delays: { '634': delay }, fetchedAt: readAgoMin == null ? null : now - readAgoMin * MIN }, opts));
+const eta = (now: number, delay: number, readAgoMin: number | null, minutes = 5) =>
+  alarmEta(trip, estimatePosition(trip, now, { delays: { '634': delay }, fetchedAt: readAgoMin == null ? null : now - readAgoMin * MIN }, opts), minutes);
 
 describe('alarmEta', () => {
   it('uses the shown estimate when the data is live', () => {
     expect(eta(t('10:36'), 7, 3)).toBe(t('10:49'));
+    expect(eta(t('10:36'), 7, 3, 2)).toBe(t('10:49'));
   });
 
-  it('assumes the train caught up when the data is old, so the alert never comes late', () => {
+  it.each([5, 10, 15, 20])('set to %i minutes, with data a little old: at most 1 minute before the screen says', (minutes) => {
+    expect(eta(t('10:36'), 7, 12, minutes)).toBe(t('10:48'));
+    expect(eta(t('10:36'), 1, 12, minutes)).toBe(t('10:42'));
+  });
+
+  it('train 662, 30 Dec: 2 minutes late, set to 5: rings when the screen says 6, not 7', () => {
+    const rings = (shown: number) => alarmDue(eta(t('10:44') - shown * MIN, 2, 14), t('10:44'), t('10:44') - shown * MIN, 5);
+    expect(rings(7)).toBe(false);
+    expect(rings(6)).toBe(true);
+  });
+
+  it('set to 2 minutes: assumes the train caught up, up to 10 minutes', () => {
+    expect(eta(t('10:36'), 7, 12, 2)).toBe(t('10:42'));
+    expect(eta(t('10:36'), 25, 20, 2)).toBe(t('10:42') + 15 * MIN);
+  });
+
+  it('goes by the timetable when the delay was last seen long ago', () => {
     // The morning of 2 Dec: 7 min late per a reading 36 min old; it really arrived about on time.
-    expect(eta(t('10:36'), 7, 36)).toBe(t('10:42'));
-    expect(eta(t('10:36'), 7, 12)).toBe(t('10:42'));
-  });
-
-  it('comes at most 10 minutes early', () => {
-    expect(eta(t('10:36'), 25, 20)).toBe(t('10:42') + 15 * MIN);
-  });
-
-  it('goes by the timetable when a big delay was last seen long ago', () => {
-    expect(eta(t('10:36'), 25, 26)).toBe(t('10:42'));
-  });
-
-  it('respects a custom limit', () => {
-    const p = estimatePosition(trip, t('10:36'), { delays: { '634': 8 }, fetchedAt: t('10:00') }, opts);
-    expect(alarmEta(trip, p, { maxEarlyMinutes: 3 })).toBe(t('10:47'));
+    for (const minutes of [2, 5]) {
+      expect(eta(t('10:36'), 7, 36, minutes)).toBe(t('10:42'));
+      expect(eta(t('10:36'), 25, 26, minutes)).toBe(t('10:42'));
+    }
   });
 
   it('never moves an on-time or early train', () => {
@@ -53,7 +59,7 @@ describe('alarmEta', () => {
   });
 
   it('with no live data at all it is the timetable', () => {
-    expect(alarmEta(trip, estimatePosition(trip, t('10:36'), { delays: {}, fetchedAt: null }, opts))).toBe(t('10:42'));
+    expect(alarmEta(trip, estimatePosition(trip, t('10:36'), { delays: {}, fetchedAt: null }, opts), 5)).toBe(t('10:42'));
   });
 });
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ALARM_SOUNDS, ALARM_VOLUME, toAlarmSound, type AlarmSound } from '../shared';
 import { previewAlarmSound, type AlarmPreview } from './alarmSound';
-import { compareRef, estimatePosition, type EstimateOptions, type Position, type Realtime, type StopRef, type Trip } from '@rail/core';
+import { CAREFUL_UNDER_MINUTES, compareRef, estimatePosition, type EstimateOptions, type Position, type Realtime, type StopRef, type Trip } from '@rail/core';
 import { stationName } from '@rail/data';
 import { pollWarningMinutes } from '../poll-health';
 import { IconBell, IconClose, IconList, IconMinimize, IconPower, IconRoute, IconSettings } from './Icons';
@@ -240,6 +240,7 @@ export function Widget({
               </select>
             </label>
           )}
+          {alarmMinutes > 0 && alarmMinutes < CAREFUL_UNDER_MINUTES && <div className="hint">{t.alarmCareful}</div>}
           {alarmMinutes > 0 && (
             <label className="srow">
               <span>{t.alarmSound}</span>

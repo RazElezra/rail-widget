@@ -106,6 +106,14 @@ describe('a train that stopped away from the point of the station', () => {
     expect(await left.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 7 }, fetchedAt: time(20) });
   });
 
+  it('a stop before the station is not taken for the stop at it', async () => {
+    const ride = makeRide(); // at the second station from minute 10 to 11
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [near(ride, 13, 300), near(ride, 11, 0), near(ride, 9, -350), near(ride, 8, -350), near(ride, 6, -3000)]);
+    setNow(14);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 1 }, fetchedAt: time(13) });
+  });
+
   it('GPS stuck 300 m after the station: an old position, not a fresh one', async () => {
     const ride = makeRide();
     const { source, locations, setNow } = setup([ride]);
@@ -442,7 +450,7 @@ describe('realtime data disappearing', () => {
       setNow(minute);
       rt = await source.fetchRealtime(trip, rt);
       const p = estimatePosition(trip, time(minute), rt, { liveForMinutes: 10, estimatedForMinutes: 25 }); // as in the app
-      if (alarmDue(alarmEta(trip, p), p.destinationEta, time(minute), 5)) rang = minute;
+      if (alarmDue(alarmEta(trip, p, 5), p.destinationEta, time(minute), 5)) rang = minute;
     }
     // The delay may be gone by now, so 5 minutes before the timetable, not before minute 75.
     expect(rt.delays['100']).toBe(15);
