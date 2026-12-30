@@ -38,6 +38,10 @@ describe('alarmEta', () => {
     expect(eta(t('10:36'), 25, 20)).toBe(t('10:42') + 15 * MIN);
   });
 
+  it('goes by the timetable when a big delay was last seen long ago', () => {
+    expect(eta(t('10:36'), 25, 26)).toBe(t('10:42'));
+  });
+
   it('respects a custom limit', () => {
     const p = estimatePosition(trip, t('10:36'), { delays: { '634': 8 }, fetchedAt: t('10:00') }, opts);
     expect(alarmEta(trip, p, { maxEarlyMinutes: 3 })).toBe(t('10:47'));

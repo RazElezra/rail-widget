@@ -362,9 +362,15 @@ export function trainNumberFromJourneyRef(ref: string): string {
   return m ? m[1] : '';
 }
 
+interface RideReading {
+  train: string;
+  delay: number;
+  observedAt: number | null;
+}
+
 interface LegLive {
   ride: RideStopRow[];
-  delay: number;
+  reading?: RideReading;
 }
 
 /** Search results are reused for this long (the timetable does not change minute to minute). */
@@ -515,7 +521,7 @@ export class StrideSource implements TripSource {
       }),
     )) as RideStopRow[];
     const ride = groupRides(rows).get(rideId) ?? [];
-    if (ride.length) this.live.set(String(rideId), { ride, delay: 0 });
+    if (ride.length) this.live.set(String(rideId), { ride });
     return ride;
   }
 
@@ -544,12 +550,16 @@ export class StrideSource implements TripSource {
     }
   }
 
-  /** Live reading of one ride: train number, delay and how fresh it is. Null when the train has no GPS yet. */
-  private async rideReading(rideId: number, lineRef: number, around: number): Promise<{ train: string; delay: number; observedAt: number } | null> {
+  /** Latest available reading, retaining its original age when no GPS points replace it. */
+  private async rideReading(rideId: number, lineRef: number, around: number, previous?: RideReading): Promise<RideReading | null> {
     // The whole ride's timetable (its first stop is needed to match the SIRI ride).
     await this.rideRows(rideId, around);
     const state = this.live.get(String(rideId));
-    if (!state) return null;
+    if (!state) return previous ?? null;
+    // A restored trip can know more than this source's newly created cache.
+    if (previous && (!state.reading || (previous.observedAt ?? -Infinity) >= (state.reading.observedAt ?? -Infinity))) {
+      state.reading = previous;
+    }
     const rideStart = t(state.ride[0].departure_time);
     const locs = (await this.get(
       this.url('/siri_vehicle_locations/list', {
@@ -563,10 +573,14 @@ export class StrideSource implements TripSource {
         limit: 100,
       }),
     )) as VehicleLocationRow[];
-    if (!locs[0]) return null;
+    if (!locs[0]) return state.reading ?? null;
     const reading = readLocations(locs, state.ride);
-    if (reading.delay != null) state.delay = reading.delay; // between stations: keep the last known delay
-    return { train: trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref), delay: state.delay, observedAt: reading.observedAt };
+    state.reading = {
+      train: trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref) || state.reading?.train || '',
+      delay: reading.delay ?? state.reading?.delay ?? 0, // between stations: keep the last known delay
+      observedAt: reading.observedAt,
+    };
+    return state.reading;
   }
 
   /**
@@ -592,20 +606,33 @@ export class StrideSource implements TripSource {
     return out;
   }
 
-  async fetchRealtime(trip: Trip): Promise<Realtime> {
+  async fetchRealtime(trip: Trip, previous?: Realtime): Promise<Realtime> {
     const delays: Record<string, number> = {};
+    const observedAtByTrain: Record<string, number | null> = {};
     // How fresh the data is, per leg: the freshness shown is that of the train you are on now.
     const observed: (number | null)[] = trip.legs.map(() => null);
     for (const [l, leg] of trip.legs.entries()) {
       const rideId = leg.ref?.rideId;
       const lineRef = leg.ref?.lineRef;
-      if (rideId == null || lineRef == null) continue;
-      const reading = await this.rideReading(Number(rideId), Number(lineRef), leg.stops[0].departure!);
+      const train = leg.trainNumber;
+      const previousDelay = previous?.delays[train];
+      let reading: RideReading | null = previousDelay == null ? null : {
+        train: train === `ride:${rideId}` ? '' : train,
+        delay: previousDelay,
+        // Only legacy snapshots lack the map. A missing entry in a new snapshot is not fresh.
+        observedAt: previous?.observedAtByTrain == null
+          ? previous?.fetchedAt ?? null
+          : previous.observedAtByTrain[train] ?? null,
+      };
+      if (rideId != null && lineRef != null) {
+        reading = await this.rideReading(Number(rideId), Number(lineRef), leg.stops[0].departure!, reading ?? undefined);
+      }
       if (!reading) continue;
       if (leg.trainNumber === `ride:${rideId}`) leg.trainNumber = reading.train || leg.trainNumber;
       delays[leg.trainNumber] = reading.delay;
       // How old the information really is: for frozen GPS, when the train last moved.
       observed[l] = reading.observedAt;
+      observedAtByTrain[leg.trainNumber] = reading.observedAt;
     }
     // The current leg: the first one not finished yet (its arrival, with its delay, still ahead).
     const now = this.clock();
@@ -615,6 +642,6 @@ export class StrideSource implements TripSource {
     let fetchedAt: number | null = null;
     for (let l = cur; l >= 0 && fetchedAt == null; l--) fetchedAt = observed[l];
     // fetchedAt = when the GPS point was recorded, not when we asked: the data is minutes old.
-    return { delays, fetchedAt };
+    return { delays, fetchedAt, observedAtByTrain };
   }
 }

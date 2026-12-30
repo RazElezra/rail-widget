@@ -461,7 +461,7 @@ async function poll() {
   let wait: number | null = POLL_MS;
   {
     try {
-      const rt: Realtime = await source.fetchRealtime(trip);
+      const rt: Realtime = await source.fetchRealtime(trip, state.realtime);
       if (run !== pollRun) return; // a newer poll started meanwhile: its answer counts
       if (state.trip === trip) {
         state = { ...state, realtime: rt, checkedAt: Date.now() };
