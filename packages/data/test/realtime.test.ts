@@ -64,6 +64,56 @@ function setup(rides = [makeRide()]) {
   };
 }
 
+describe('a train the feed never shows leaving its first station', () => {
+  const standing = (ride: RideStopRow[], from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => point(ride, 0, to - i));
+
+  it('has no position and no delay, only its number, and forgets a false delay saved before', async () => {
+    const ride = makeRide();
+    const trip = makeTrip(ride);
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, standing(ride, -18, 7)); // then it disappears from the feed
+    setNow(45);
+    const rt = await source.fetchRealtime(trip, { delays: { 'ride:1': 7 }, fetchedAt: time(7) });
+    expect(trip.legs[0].trainNumber).toBe('100');
+    expect(rt).toEqual({ delays: {}, fetchedAt: null, observedAtByTrain: { '100': null } });
+    // Later its points leave the time window too.
+    locations.set(1, []);
+    setNow(58);
+    expect(await source.fetchRealtime(trip, rt)).toMatchObject({ delays: {}, fetchedAt: null });
+  });
+
+  it('is not "on time" when it disappeared before its departure time', async () => {
+    const ride = makeRide();
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, standing(ride, -10, -1));
+    setNow(12); // the feed can simply be this late
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 0 }, fetchedAt: time(-1) });
+    setNow(25);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: null });
+  });
+
+  it('gets its position and delay as soon as it is seen on the way', async () => {
+    const ride = makeRide();
+    const trip = makeTrip(ride);
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, standing(ride, -5, 9));
+    setNow(12);
+    const before = await source.fetchRealtime(trip);
+    expect(before.delays).toEqual({});
+    locations.set(1, [point(ride, 1, 19), ...standing(ride, -5, 9)]);
+    setNow(22);
+    expect(await source.fetchRealtime(trip, before)).toMatchObject({ delays: { '100': 9 }, fetchedAt: time(19) });
+  });
+
+  it('between stations with no station seen yet: a position, but no delay', async () => {
+    const ride = makeRide();
+    const { source, locations } = setup([ride]);
+    locations.set(1, [{ ...point(ride, 1, 15), lat: 32.15 }]);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(15) });
+  });
+});
+
 describe('realtime data disappearing', () => {
   it('retains the cached delay and GPS age through repeated empty responses', async () => {
     const ride = makeRide();
@@ -121,10 +171,12 @@ describe('realtime data disappearing', () => {
   it('allows an explicit on-time reading to clear a previous delay', async () => {
     const ride = makeRide();
     const trip = makeTrip(ride);
-    const { source, locations } = setup([ride]);
-    locations.set(1, [point(ride, 0, 9)]);
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [point(ride, 0, 4)]);
+    setNow(5);
     const first = await source.fetchRealtime(trip);
-    expect(first.delays['100']).toBe(9);
+    expect(first.delays['100']).toBe(4);
+    setNow(16);
     locations.set(1, [point(ride, 1, 11)]);
     const onTime = await source.fetchRealtime(trip, first);
     expect(onTime.delays['100']).toBe(0);

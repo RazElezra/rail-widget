@@ -8,7 +8,7 @@ import { STATIONS } from './stations.js';
  * Docs: https://open-bus-stride-api.hasadna.org.il/docs
  *
  * Nothing is stored: every search and every real-time update is a live query.
- * Real-time data is GPS positions about 5-8 minutes old. Delay is estimated by
+ * Real-time data is GPS positions, a few minutes old at night and 10-16 minutes at busy hours. Delay is estimated by
  * comparing the GPS time at a station with that station's scheduled time.
  */
 export const STRIDE_URL = 'https://open-bus-stride-api.hasadna.org.il';
@@ -277,8 +277,14 @@ export function directTrips(rows: RideStopRow[], from: string, to: string, start
 const SAME_PLACE_M = 60;
 /** Standing this much longer than the timetable allows at a station means the GPS is frozen, not the train. */
 const FROZEN_EXTRA_MIN = 10;
-/** Still at the origin this long after departure time: treat as frozen GPS rather than a real delay. */
-const ORIGIN_FROZEN_MIN = 20;
+/**
+ * Still at the origin this long after departure time: no longer believed. In a full day of trains (485),
+ * one in five never moved in the feed at all, and of the trains that still "stood" there 8 minutes after
+ * departure and moved later, about two in three had really left before.
+ */
+const ORIGIN_FROZEN_MIN = 5;
+/** The feed runs up to about 16 minutes behind at busy hours. No news for longer than this: the train is gone from it. */
+const ORIGIN_LOST_MIN = 20;
 
 export interface LocationReading {
   /** Delay in minutes, or null when the points don't tell (between stations, waiting to depart, frozen GPS). */
@@ -287,6 +293,8 @@ export interface LocationReading {
   observedAt: number;
   /** The GPS stopped updating: the server keeps repeating an old position. */
   frozen: boolean;
+  /** Still at the first station: this says nothing about where the train is once it should have left. */
+  atOrigin?: boolean;
 }
 
 /**
@@ -328,10 +336,10 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
 
   if (best === 0) {
     // At the origin: before departure time it is just waiting.
-    if (newestAt <= dep) return { delay: null, observedAt: newestAt, frozen: false };
+    if (newestAt <= dep) return { delay: null, observedAt: newestAt, frozen: false, atOrigin: true };
     const late = (newestAt - dep) / MIN;
-    if (late <= ORIGIN_FROZEN_MIN) return { delay: mins(newestAt - dep), observedAt: newestAt, frozen: false };
-    return { delay: null, observedAt: dep, frozen: true };
+    if (late <= ORIGIN_FROZEN_MIN) return { delay: mins(newestAt - dep), observedAt: newestAt, frozen: false, atOrigin: true };
+    return { delay: null, observedAt: dep, frozen: true, atOrigin: true };
   }
   // If every fetched point is in this one place, we did not see it arrive.
   const sawArrival = !wholeWindow;
@@ -351,6 +359,15 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
   return { delay: sawArrival ? Math.max(arrivalDelay, overstay) : overstay, observedAt: newestAt, frozen: false };
 }
 
+/** The delay at the last station the train was seen at, for a train that is between stations now. */
+export function lastKnownDelay(locs: VehicleLocationRow[], ride: RideStopRow[]): number | null {
+  for (let i = 1; i < locs.length; i++) {
+    const { delay } = readLocations(locs.slice(i), ride);
+    if (delay != null) return delay;
+  }
+  return null;
+}
+
 /** Delay from a single GPS point (see readLocations). */
 export function delayFromLocation(loc: VehicleLocationRow, ride: RideStopRow[]): number | null {
   return readLocations([loc], ride).delay;
@@ -364,7 +381,8 @@ export function trainNumberFromJourneyRef(ref: string): string {
 
 interface RideReading {
   train: string;
-  delay: number;
+  /** null: not known. */
+  delay: number | null;
   observedAt: number | null;
 }
 
@@ -575,9 +593,17 @@ export class StrideSource implements TripSource {
     )) as VehicleLocationRow[];
     if (!locs[0]) return state.reading ?? null;
     const reading = readLocations(locs, state.ride);
+    const train = trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref) || state.reading?.train || '';
+    const lost = this.clock() - t(locs[0].recorded_at_time) > ORIGIN_LOST_MIN * MIN;
+    if (reading.atOrigin && (reading.frozen || lost)) {
+      // It should have left, but the feed never showed it moving: there is no position, only the timetable.
+      state.reading = { train, delay: null, observedAt: null };
+      return state.reading;
+    }
     state.reading = {
-      train: trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref) || state.reading?.train || '',
-      delay: reading.delay ?? state.reading?.delay ?? 0, // between stations: keep the last known delay
+      train,
+      // Waiting to depart: no delay. Between stations: the delay at the last station it was seen at.
+      delay: reading.delay ?? (reading.atOrigin ? 0 : lastKnownDelay(locs, state.ride) ?? state.reading?.delay ?? null),
       observedAt: reading.observedAt,
     };
     return state.reading;
@@ -598,7 +624,7 @@ export class StrideSource implements TripSource {
     for (const x of soon) {
       try {
         const r = await this.rideReading(x.id, x.ride[0].gtfs_route__line_ref, t(x.at!.departure_time));
-        if (r && r.delay > 0) out.set(x.id, r.delay);
+        if (r?.delay != null && r.delay > 0) out.set(x.id, r.delay);
       } catch {
         /* no live data: plan with the timetable */
       }
@@ -629,7 +655,7 @@ export class StrideSource implements TripSource {
       }
       if (!reading) continue;
       if (leg.trainNumber === `ride:${rideId}`) leg.trainNumber = reading.train || leg.trainNumber;
-      delays[leg.trainNumber] = reading.delay;
+      if (reading.delay != null) delays[leg.trainNumber] = reading.delay;
       // How old the information really is: for frozen GPS, when the train last moved.
       observed[l] = reading.observedAt;
       observedAtByTrain[leg.trainNumber] = reading.observedAt;
