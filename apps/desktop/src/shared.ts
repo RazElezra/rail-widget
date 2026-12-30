@@ -38,6 +38,8 @@ export interface WidgetState {
   checkedAt?: number | null;
   /** Set while the arrival alarm rings. Never saved to disk. */
   ringing?: Ringing | null;
+  /** First failed request in the current streak (epoch ms). Transient; null/unset means no known failure. */
+  pollFailedSince?: number | null;
 }
 
 /** A route by station codes. */

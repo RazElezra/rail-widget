@@ -108,7 +108,7 @@ function saveState(): Promise<void> {
   const next = saving.then(async () => {
     if (!state.trip) return fs.rm(dataFile(), { force: true });
     await fs.mkdir(app.getPath('userData'), { recursive: true });
-    const saved: SavedState = { ...state, alarmFiredTripId, alarmFiredEta };
+    const saved: SavedState = { ...state, pollFailedSince: undefined, alarmFiredTripId, alarmFiredEta };
     await fs.writeFile(dataFile(), JSON.stringify(saved));
   });
   saving = next.catch((err) => log.warn('saving the trip failed:', err));
@@ -458,35 +458,38 @@ async function poll() {
   pollTimer = null;
   const trip = state.trip;
   if (!trip) return; // nothing to follow; select-trip starts polling again
-  let wait: number | null = POLL_MS;
-  {
-    try {
-      const rt: Realtime = await source.fetchRealtime(trip, state.realtime);
-      if (run !== pollRun) return; // a newer poll started meanwhile: its answer counts
-      if (state.trip === trip) {
-        state = { ...state, realtime: rt, checkedAt: Date.now() };
-        waitForDelayUntil = 0;
-        runAlarmCheck();
-        await saveState();
-        send();
-      }
-      failures = 0;
-      // Rarely while departure is far away; stop once the trip is over.
-      const lastTrain = trip.legs[trip.legs.length - 1].trainNumber;
-      wait = nextPollDelay(trip, Date.now(), state.realtime.delays[lastTrain] ?? 0, { activeMs: POLL_MS });
-    } catch (err) {
-      if (run !== pollRun) return;
-      if (Date.now() < waitForDelayUntil) {
-        // Just woke up or started: the network may need a few seconds, and the alarm is waiting for this.
-        wait = RETRY_SOON_MS;
-      } else {
-        failures++;
-        wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
-      }
-      console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
+  let rt: Realtime;
+  try {
+    rt = await source.fetchRealtime(trip, state.realtime);
+  } catch (err) {
+    if (run !== pollRun || state.trip !== trip) return;
+    let wait = RETRY_SOON_MS;
+    // Just woke up or started: the network may need a few seconds, and the alarm is waiting for this.
+    if (Date.now() >= waitForDelayUntil) {
+      failures++;
+      wait = Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
     }
+    state = { ...state, pollFailedSince: state.pollFailedSince ?? Date.now() };
+    send();
+    console.warn(`realtime fetch failed (${failures}), retry in ${wait / 1000}s:`, err);
+    pollTimer = setTimeout(poll, wait);
+    return;
   }
-  if (wait != null && run === pollRun) pollTimer = setTimeout(poll, wait);
+  // A newer poll started meanwhile (its answer counts), or another trip was chosen.
+  if (run !== pollRun || state.trip !== trip) return;
+  failures = 0;
+  state = { ...state, realtime: rt, checkedAt: Date.now(), pollFailedSince: null };
+  waitForDelayUntil = 0;
+  runAlarmCheck();
+  send();
+  // A disk error is not a failed server request and must not show a connection warning.
+  // saveState logs it.
+  await saveState().catch(() => {});
+  if (run !== pollRun || state.trip !== trip) return;
+  // Rarely while departure is far away; stop once the trip is over.
+  const lastTrain = trip.legs[trip.legs.length - 1].trainNumber;
+  const wait = nextPollDelay(trip, Date.now(), rt.delays[lastTrain] ?? 0, { activeMs: POLL_MS });
+  if (wait != null) pollTimer = setTimeout(poll, wait);
 }
 
 /** Search the last route in the background at startup, so the prefilled picker shows trains at once. */
@@ -506,7 +509,7 @@ async function loadTrip() {
   const restored = restoreTrip(await readJson<WidgetState>(dataFile()), Date.now());
   if (!restored) return;
   const { alarmFiredTripId: fired, alarmFiredEta: firedEta, ...saved } = restored as SavedState;
-  state = { ...saved, thresholds };
+  state = { ...saved, thresholds, pollFailedSince: null };
   alarmFiredTripId = fired ?? null;
   alarmFiredEta = firedEta ?? null;
   waitForDelayUntil = Date.now() + DELAY_WAIT_MS; // the saved delay may be old
@@ -533,10 +536,11 @@ ipcMain.handle('select-trip', async (_e, chosen: Trip) => {
     if (mine === choice) choosing = false;
   }
   if (mine !== choice) return; // another train was chosen, or the trip ended, in the meantime
-  state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null };
+  failures = 0;
+  state = { trip, realtime: { delays: {}, fetchedAt: null }, thresholds, checkedAt: null, pollFailedSince: null };
   alarmFiredTripId = null; // choosing a train, also the same one again, sets the alarm for it
   waitForDelayUntil = Date.now() + DELAY_WAIT_MS;
-  await saveState();
+  await saveState().catch(() => {}); // logged there; the trip must still be followed
   send();
   void poll(); // get live data right away
 });

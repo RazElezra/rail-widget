@@ -3,6 +3,7 @@ import { ALARM_SOUNDS, ALARM_VOLUME, toAlarmSound, type AlarmSound } from '../sh
 import { previewAlarmSound, type AlarmPreview } from './alarmSound';
 import { compareRef, estimatePosition, type EstimateOptions, type Position, type Realtime, type StopRef, type Trip } from '@rail/core';
 import { stationName } from '@rail/data';
+import { pollWarningMinutes } from '../poll-health';
 import { IconBell, IconClose, IconList, IconMinimize, IconPower, IconRoute, IconSettings } from './Icons';
 import { useLang, useT, type T } from './i18n';
 
@@ -87,6 +88,7 @@ export function Widget({
   onQuit,
   onMinimize,
   checkedAt,
+  pollFailedSince,
   theme,
   onTheme,
   dark,
@@ -109,6 +111,7 @@ export function Widget({
   onQuit: () => void;
   onMinimize: () => void;
   checkedAt?: number | null;
+  pollFailedSince?: number | null;
   theme: 'classic' | 'glass';
   onTheme: (theme: 'classic' | 'glass') => void;
   dark: boolean;
@@ -187,6 +190,7 @@ export function Widget({
   const rangeFrac = range && { a: frac(rows.find((r) => compareRef(r.ref, range.from) === 0)?.time ?? t0), b: frac(rows.find((r) => compareRef(r.ref, range.to) === 0)?.time ?? t1) };
 
   const late = delay != null && delay > 0;
+  const warningMinutes = pollWarningMinutes({ checkedAt, pollFailedSince }, now);
   return (
     <div className="card w">
       <header className="drag">
@@ -331,9 +335,9 @@ export function Widget({
           {freshness(t, p)}
         </span>
         {/^\d+$/.test(curTrain) && <span className="muted">{t.train(curTrain)}</span>}
-        {checkedAt != null && now - checkedAt > 3 * MIN && (
+        {warningMinutes != null && (
           <span className="warn" title={t.offlineTitle}>
-            {t.offline(mins(now - checkedAt))}
+            {t.offline(warningMinutes)}
           </span>
         )}
       </div>
