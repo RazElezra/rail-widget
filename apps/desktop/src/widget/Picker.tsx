@@ -5,6 +5,8 @@ import type { Prefs, RailBackend, Route } from '../shared';
 import { IconClose, IconMinimize, IconStar, IconSwap } from './Icons';
 import { useLang, useT, type Lang } from './i18n';
 
+/** Trains found longer ago than this are searched again. */
+const REFRESH_MS = 3 * 60_000;
 const norm = (s: string) => s.toLowerCase().replace(/[\s'"״׳\-–/.()]/g, '');
 /** A station's name in the UI language. */
 export const stLabel = (s: StationInfo, lang: Lang) => (lang === 'en' ? (s.en ?? s.name) : s.name);
@@ -126,7 +128,7 @@ export function Picker({
 }) {
   const t = useT();
   const lang = useLang();
-  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jerusalem' });
   const [stations, setStations] = useState<StationInfo[]>([]);
   const [from, setFrom] = useState<StationInfo | null>(null);
   const [to, setTo] = useState<StationInfo | null>(null);
@@ -162,21 +164,56 @@ export function Picker({
 
   // Search as soon as both stations are chosen.
   useEffect(() => {
+    const id = ++searchId.current; // also drops the answer of a search for the stations chosen before
     setTrips(null);
     setError('');
+    setBusy((b) => (b === 'search' ? null : b));
     if (!from || !to) return;
     if (from.code === to.code) return setError(t.sameStation);
-    const id = ++searchId.current;
-    setBusy('search');
+    let searchedAt = 0;
+    let running = false;
+    let lastArrival = 0; // of the trains found
+    const search = async () => {
+      // Searching again by itself keeps the list on screen, also if it fails. With no train left to show
+      // it is like a first search: "no trains" would be an old answer.
+      const quiet = lastArrival > Date.now();
+      searchedAt = Date.now();
+      running = true;
+      if (!quiet) {
+        setTrips(null);
+        setError('');
+        setBusy('search');
+      }
+      try {
+        const found = await backend.search(from.code, to.code);
+        if (id !== searchId.current) return;
+        lastArrival = Math.max(0, ...found.map((x) => x.legs.at(-1)!.stops.at(-1)!.arrival!));
+        setTrips(found);
+      } catch {
+        if (id === searchId.current && !quiet) setError(t.searchFailed);
+      } finally {
+        running = false;
+        if (id === searchId.current && !quiet) setBusy(null);
+      }
+    };
     void backend.saveLastRoute({ from: from.code, to: to.code });
-    backend
-      .search(from.code, to.code)
-      .then((t) => id === searchId.current && setTrips(t))
-      .catch(() => id === searchId.current && setError(t.searchFailed))
-      .finally(() => id === searchId.current && setBusy(null));
+    void search();
+    // The list can stay open for hours (hiding the widget keeps it). Look again when the user comes back to it,
+    // and while they are in it, but not all night for nobody: the server is a free public one.
+    const refresh = () => {
+      if (!running && Date.now() - searchedAt > REFRESH_MS) void search();
+    };
+    const timer = setInterval(() => document.hasFocus() && refresh(), 30_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
   }, [backend, from, to]);
 
   const now = Date.now();
+  // Trains that arrived since the search are over.
+  const shown = trips?.filter((x) => x.legs.at(-1)!.stops.at(-1)!.arrival! > now);
   const isFav = !!from && !!to && prefs.favorites.some((f) => f.from === from.code && f.to === to.code);
   return (
     <div className="card picker">
@@ -263,10 +300,10 @@ export function Picker({
       {busy === 'search' && from && <div className="hint loading">{t.searching(stLabel(from, lang))}</div>}
       {!from && !to && busy === null && !error && <div className="hint">{t.pickHint}</div>}
 
-      {trips && trips.length === 0 && <div className="hint">{t.noTrains}</div>}
-      {trips && trips.length > 0 && (
+      {shown && shown.length === 0 && <div className="hint">{t.noTrains}</div>}
+      {shown && shown.length > 0 && (
         <ul className="trips nodrag">
-          {trips.map((trip) => {
+          {shown.map((trip) => {
             const s = trip.legs[0].stops;
             const dep = s[0].departure!;
             const arr = trip.legs.at(-1)!.stops.at(-1)!.arrival!;

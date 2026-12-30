@@ -86,7 +86,8 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 .muted { color: var(--ink3); }
 .warn { color: var(--orange); }
 
-.stops { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 0.5px solid var(--hair); }
+/* A train can have 26 stations: the list scrolls, so the buttons below it stay on the screen. */
+.stops { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 0.5px solid var(--hair); max-height: 300px; overflow-y: auto; }
 .stops li { position: relative; display: flex; justify-content: space-between; gap: 8px; padding-block: 0 9px; padding-inline: 20px 2px; border-radius: 5px; }
 .stops li::before { content: ''; position: absolute; inset-inline-start: 5px; top: 9px; bottom: -5px; width: 2px; background: var(--fill2); }
 .stops li.done::before { background: var(--accent); }

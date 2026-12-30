@@ -78,7 +78,7 @@ npm start
 - **Live position** from the trains' GPS, via Ministry of Transport data.
 - **A large countdown** to the next stop, and a strip with every station of the trip and the train on it.
 - **Delay:** "3 min late" or "On time". Times shown are the expected times, delay included.
-- **No signal?** The widget keeps estimating from the timetable and the last known delay, and shows how fresh its information is: green = up to date, orange = estimated, grey = uncertain (a range of stations instead of a point).
+- **No signal?** The widget keeps estimating from the timetable and the last known delay, and shows how fresh its information is: green = up to date, orange = estimated, grey = no recent position (a range of stations instead of a point).
 - **Last route and favorites** are remembered; the search for your usual route is ready when you open the app.
 - **Menu bar / system tray:** a train icon with the minutes until you get off (or get off to change trains), even when the widget is hidden. On Windows the minutes show in the tray icon's tooltip, and a click on the icon shows or hides the widget.
 - **Always on top** of your editor, terminal and browser, also when they are maximized or full screen. Drag it anywhere; it comes back to a connected screen if you unplug a monitor.

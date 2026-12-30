@@ -62,6 +62,11 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 const t = (s: string) => Date.parse(s);
 const cleanName = (s: string) => s.replace(/''/g, '״').trim();
 const jerusalemDay = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(ms);
+/**
+ * The first timetable day to ask for. After midnight, a train that left before it still belongs to the day before
+ * (29.12.2026, 00:05-03:00: 19 of 31 trains). No train runs longer than 6 hours.
+ */
+const firstDay = (ms: number) => jerusalemDay(ms - 6 * 60 * MIN);
 
 export function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const k = Math.PI / 180;
@@ -487,7 +492,7 @@ export class StrideSource implements TripSource {
       this.url('/gtfs_ride_stops/list', {
         gtfs_stop__code: code,
         gtfs_route__operator_refs: RAIL,
-        gtfs_stop__date_from: jerusalemDay(from),
+        gtfs_stop__date_from: firstDay(from),
         gtfs_stop__date_to: jerusalemDay(to),
         arrival_time_from: iso(from),
         arrival_time_to: iso(to),
@@ -602,6 +607,15 @@ export class StrideSource implements TripSource {
     }
   }
 
+  /** The stations between, when `hydrate` could not get them (the server was down when the train was chosen). */
+  private fillStops(leg: Leg, rideId: number) {
+    const ride = this.live.get(String(rideId))?.ride;
+    if (!ride || leg.stops.length > 2) return;
+    const i = ride.findIndex((s) => String(s.gtfs_stop__code) === leg.stops[0].stationId);
+    const j = ride.findIndex((s, k) => k > i && String(s.gtfs_stop__code) === leg.stops.at(-1)!.stationId);
+    if (i >= 0 && j > i + 1) leg.stops = legFromRide(rideId, ride, i, j).stops;
+  }
+
   /** Latest available reading, retaining its original age when no GPS points replace it. */
   private async rideReading(rideId: number, lineRef: number, around: number, previous?: RideReading): Promise<RideReading | null> {
     // The whole ride's timetable (its first stop is needed to match the SIRI ride).
@@ -688,6 +702,7 @@ export class StrideSource implements TripSource {
       };
       if (rideId != null && lineRef != null) {
         reading = await this.rideReading(Number(rideId), Number(lineRef), leg.stops[0].departure!, reading ?? undefined);
+        this.fillStops(leg, Number(rideId));
       }
       if (!reading) continue;
       if (leg.trainNumber === `ride:${rideId}`) leg.trainNumber = reading.train || leg.trainNumber;

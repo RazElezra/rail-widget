@@ -83,6 +83,7 @@ describe('rendered update warning', () => {
     const html = renderWarning(NOW - 4 * MIN, undefined);
     expect(html).not.toContain('class="warn"');
     expect(html).toContain('No recent position');
+    expect(renderWarning(NOW - 4 * MIN, undefined, 'he')).toContain('אין מיקום עדכני');
   });
 
   it.each<Lang>(['en', 'he'])('shows update failures in %s without claiming the internet is disconnected', (lang) => {
