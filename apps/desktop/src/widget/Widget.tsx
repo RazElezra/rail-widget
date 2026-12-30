@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ALARM_SOUNDS, ALARM_VOLUME, toAlarmSound, type AlarmSound } from '../shared';
+import { previewAlarmSound, type AlarmPreview } from './alarmSound';
 import { compareRef, estimatePosition, type EstimateOptions, type Position, type Realtime, type StopRef, type Trip } from '@rail/core';
 import { stationName } from '@rail/data';
 import { pollWarningMinutes } from '../poll-health';
@@ -89,8 +91,15 @@ export function Widget({
   pollFailedSince,
   theme,
   onTheme,
+  dark,
+  onDark,
   alarmMinutes,
   onAlarm,
+  alarmSound,
+  onAlarmSound,
+  alarmVolume,
+  onAlarmVolume,
+  onTestAlarm,
 }: {
   trip: Trip;
   realtime: Realtime;
@@ -105,11 +114,38 @@ export function Widget({
   pollFailedSince?: number | null;
   theme: 'classic' | 'glass';
   onTheme: (theme: 'classic' | 'glass') => void;
+  dark: boolean;
+  onDark: (dark: boolean) => void;
   alarmMinutes: number;
   onAlarm: (minutes: number) => void;
+  alarmSound: AlarmSound;
+  onAlarmSound: (sound: AlarmSound) => void;
+  alarmVolume: number;
+  onAlarmVolume: (volume: number) => void;
+  onTestAlarm: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // Choosing a sound or a volume plays a little of it; the next choice, or the alarm itself, cuts it off.
+  const preview = useRef<AlarmPreview | null>(null);
+  useEffect(() => () => preview.current?.stop(), []);
+  useEffect(() => {
+    if (!showSettings || alarmMinutes === 0) preview.current?.stop();
+  }, [showSettings, alarmMinutes]);
+  const hide = () => {
+    preview.current?.stop();
+    onHide();
+  };
+  const chooseSound = (sound: AlarmSound) => {
+    preview.current?.stop();
+    preview.current = previewAlarmSound(sound, alarmVolume);
+    onAlarmSound(sound);
+  };
+  const chooseVolume = (volume: number) => {
+    // While the bar moves, the sample that is playing follows it instead of starting over.
+    if (!preview.current?.setVolume(volume)) preview.current = previewAlarmSound(alarmSound, volume);
+    onAlarmVolume(volume);
+  };
   const t = useT();
   const lang = useLang();
   const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -168,7 +204,7 @@ export function Widget({
           <button className="icon" onClick={onMinimize} title={t.minimize} aria-label={t.minimize}>
             <IconMinimize />
           </button>
-          <button className="icon" onClick={onHide} title={t.hide} aria-label={t.hide}>
+          <button className="icon" onClick={hide} title={t.hide} aria-label={t.hide}>
             <IconClose />
           </button>
         </span>
@@ -176,6 +212,10 @@ export function Widget({
 
       {showSettings && (
         <div className="settings nodrag">
+          <label className="srow">
+            <span>{t.darkMode}</span>
+            <input type="checkbox" className="switch" checked={dark} onChange={(e) => onDark(e.target.checked)} />
+          </label>
           <label className="srow">
             <span>{t.goldenGate}</span>
             <input type="checkbox" className="switch" checked={theme === 'glass'} onChange={(e) => onTheme(e.target.checked ? 'glass' : 'classic')} />
@@ -195,6 +235,41 @@ export function Widget({
                 ))}
               </select>
             </label>
+          )}
+          {alarmMinutes > 0 && (
+            <label className="srow">
+              <span>{t.alarmSound}</span>
+              <select className="sel" value={alarmSound} onChange={(e) => chooseSound(toAlarmSound(e.target.value))}>
+                {ALARM_SOUNDS.map((s) => (
+                  <option key={s} value={s}>
+                    {t.alarmSounds[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {alarmMinutes > 0 && (
+            <label className="srow">
+              <span>{t.alarmVolume}</span>
+              <input
+                type="range"
+                className="volume"
+                min={ALARM_VOLUME.min}
+                max={ALARM_VOLUME.max}
+                step={ALARM_VOLUME.step}
+                value={alarmVolume}
+                aria-valuetext={`${alarmVolume}%`}
+                onChange={(e) => chooseVolume(Number(e.target.value))}
+              />
+            </label>
+          )}
+          {alarmMinutes > 0 && (
+            <div className="srow">
+              <span>{t.alarmTest}</span>
+              <button className="text" onClick={onTestAlarm}>
+                {t.alarmTry}
+              </button>
+            </div>
           )}
         </div>
       )}

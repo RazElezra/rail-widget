@@ -31,8 +31,10 @@ export interface Trip {
 export interface Realtime {
   /** Delay in minutes per train number. Missing train = assume on time. */
   delays: Record<string, number>;
-  /** When this info was fetched (epoch ms). null = never fetched, schedule only. */
+  /** Observation time for the relevant train (epoch ms). null = no observation, schedule only. */
   fetchedAt: number | null;
+  /** GPS observation times per train number. Optional for older saved readings and other sources. */
+  observedAtByTrain?: Record<string, number | null>;
 }
 
 export type Confidence = 'live' | 'estimated' | 'uncertain';

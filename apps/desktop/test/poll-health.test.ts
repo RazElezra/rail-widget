@@ -39,6 +39,13 @@ describe('pollWarningMinutes', () => {
     expect(pollWarningMinutes(health, NOW + 5 * MIN)).toBe(5);
   });
 
+  it('does not warn about one failure after a long quiet time (idle polling, sleep)', () => {
+    const health = { checkedAt: NOW - 20 * MIN, pollFailedSince: NOW };
+    expect(pollWarningMinutes(health, NOW)).toBeNull();
+    expect(pollWarningMinutes(health, NOW + 2 * MIN)).toBeNull();
+    expect(pollWarningMinutes(health, NOW + 2 * MIN + 1)).toBe(22);
+  });
+
   it('uses the first failure when no request has ever succeeded', () => {
     const health = { checkedAt: null, pollFailedSince: NOW };
     expect(pollWarningMinutes(health, NOW + 3 * MIN)).toBeNull();
@@ -65,7 +72,8 @@ function renderWarning(checkedAt: number | null, pollFailedSince: number | null 
       trip, now: NOW, checkedAt, pollFailedSince,
       realtime: { delays: {}, fetchedAt: NOW - 40 * MIN },
       onHide: noop, onChange: noop, onEnd: noop, onQuit: noop, onMinimize: noop,
-      theme: 'classic', onTheme: noop, alarmMinutes: 0, onAlarm: noop,
+      theme: 'classic', onTheme: noop, dark: true, onDark: noop, alarmMinutes: 0, onAlarm: noop,
+      alarmSound: 'bells', onAlarmSound: noop, alarmVolume: 70, onAlarmVolume: noop, onTestAlarm: noop,
     }),
   ));
 }
