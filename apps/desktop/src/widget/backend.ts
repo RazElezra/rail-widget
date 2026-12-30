@@ -1,6 +1,6 @@
 import { FixtureSource, sampleTransferTrip, sampleTrip } from '@rail/data';
 import type { Trip } from '@rail/core';
-import type { Prefs, RailBackend, Route, WidgetState } from '../shared';
+import { toAlarmSound, toAlarmVolume, type Prefs, type RailBackend, type Route, type WidgetState } from '../shared';
 
 /**
  * Browser demo backend (npm run demo): sample data, no Electron, no network.
@@ -74,6 +74,20 @@ export function demoBackend(): RailBackend {
     },
     setAlarm: async (minutes) => {
       prefs = { ...prefs, alarmMinutes: minutes };
+    },
+    setAlarmSound: async (sound) => {
+      prefs = { ...prefs, alarmSound: sound };
+    },
+    setAlarmVolume: async (volume) => {
+      prefs = { ...prefs, alarmVolume: volume };
+    },
+    testAlarm: async () => {
+      state = { ...state, ringing: { stationId: '', name: '', minutes: 0, sound: toAlarmSound(prefs.alarmSound), volume: toAlarmVolume(prefs.alarmVolume), test: true } };
+      emit();
+    },
+    stopAlarm: async () => {
+      state = { ...state, ringing: null };
+      emit();
     },
     setMini: async (mini) => {
       prefs = { ...prefs, mini };

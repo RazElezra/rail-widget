@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarmEta, estimatePosition, type Stop, type Trip } from '../src/index.js';
+import { alarmDue, alarmEta, alarmPostponed, estimatePosition, type Position, type Stop, type Trip } from '../src/index.js';
 
 const DAY = Date.UTC(2026, 11, 2);
 const MIN = 60_000;
@@ -50,5 +50,50 @@ describe('alarmEta', () => {
 
   it('with no live data at all it is the timetable', () => {
     expect(alarmEta(trip, estimatePosition(trip, t('10:36'), { delays: {}, fetchedAt: null }, opts))).toBe(t('10:42'));
+  });
+});
+
+describe('alarmDue', () => {
+  const eta = t('10:42');
+  it('rings from the chosen number of minutes before arrival, not earlier', () => {
+    expect(alarmDue(eta, eta, eta - 5 * MIN - 1, 5)).toBe(false);
+    expect(alarmDue(eta, eta, eta - 5 * MIN, 5)).toBe(true);
+    expect(alarmDue(eta, eta, eta - 1 * MIN, 5)).toBe(true); // the computer slept over the exact time
+  });
+
+  it('still rings when only the careful estimate has passed', () => {
+    expect(alarmDue(eta, eta + 7 * MIN, eta + 1 * MIN, 5)).toBe(true);
+  });
+
+  it('does not ring after the trip or when it is off', () => {
+    expect(alarmDue(eta, eta, eta, 5)).toBe(false);
+    expect(alarmDue(eta, eta, eta - 1 * MIN, 0)).toBe(false);
+  });
+});
+
+describe('alarmPostponed', () => {
+  const pos = (confidence: Position['confidence'], eta: number) => ({ confidence, destinationEta: eta }) as Position;
+  const now = t('10:35');
+  const rangFor = t('10:40');
+
+  it('sets the alert again after a big new delay', () => {
+    expect(alarmPostponed(rangFor, pos('live', t('10:55')), now, 5)).toBe(true);
+  });
+
+  it('not for a small delay, or when the arrival is still near', () => {
+    expect(alarmPostponed(rangFor, pos('live', t('10:45')), now, 5)).toBe(false);
+    expect(alarmPostponed(rangFor, pos('live', t('10:46')), t('10:39'), 5)).toBe(false);
+  });
+
+  it('not when the data only gets older and newer, with the same delay', () => {
+    // 10 minutes late all along. With old data the alert came early, for 10:40 instead of 10:50.
+    const shown = t('10:50');
+    for (const c of ['live', 'estimated', 'live', 'estimated'] as const) {
+      expect(alarmPostponed(shown, pos(c, shown), now, 5)).toBe(false);
+    }
+  });
+
+  it('not by old data', () => {
+    expect(alarmPostponed(rangFor, pos('estimated', t('10:55')), now, 5)).toBe(false);
   });
 });
