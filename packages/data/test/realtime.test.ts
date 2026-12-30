@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimatePosition, type Realtime, type Trip } from '@rail/core';
+import { alarmDue, alarmEta, estimatePosition, type Realtime, type Trip } from '@rail/core';
 import { StrideSource, type RideStopRow, type VehicleLocationRow } from '../src/stride.js';
 
 const MIN = 60_000;
@@ -220,5 +220,24 @@ describe('realtime data disappearing', () => {
     const rt = await source.fetchRealtime(trip, { delays: { '100': 9 }, fetchedAt: time(5) });
     expect(rt.delays['100']).toBe(4);
     expect(rt.fetchedAt).toBe(time(15));
+  });
+
+  it('still rings the arrival alarm on time when the GPS data disappears', async () => {
+    const ride = makeRide(); // arrives at minute 60
+    const trip = makeTrip(ride);
+    const { source, locations, setNow } = setup([ride]);
+    locations.set(1, [point(ride, 1, 15)]); // 4 minutes late
+    let rt = await source.fetchRealtime(trip);
+    locations.set(1, []);
+    let rang: number | null = null;
+    for (let minute = 17; minute <= 70 && rang == null; minute++) {
+      setNow(minute);
+      rt = await source.fetchRealtime(trip, rt);
+      const p = estimatePosition(trip, time(minute), rt);
+      if (alarmDue(alarmEta(trip, p), p.destinationEta, time(minute), 5)) rang = minute;
+    }
+    // The delay may be gone by now, so 5 minutes before the timetable, not before 64.
+    expect(rt.delays['100']).toBe(4);
+    expect(rang).toBe(55);
   });
 });
