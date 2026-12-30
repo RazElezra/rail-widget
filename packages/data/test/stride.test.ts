@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { estimatePosition, validateTrip, type Trip } from '@rail/core';
 import {
   delayFromLocation,
+  isWrongPoint,
   lastKnownDelay,
   readLocations,
   transferTrips,
@@ -266,6 +267,18 @@ describe('reading delay from GPS history (frozen GPS)', () => {
     expect(readLocations(locs, ride).delay).toBeNull();
     expect(lastKnownDelay(locs, ride)).toBe(4);
     expect(lastKnownDelay([between(5, dep(5) + 6 * MIN)], ride)).toBeNull();
+  });
+
+  it('between stations after a frozen stay nobody saw begin: no invented delay', () => {
+    const locs = [between(5, dep(5) + 62 * MIN), ...history((at) => atStation(5, at), dep(5), dep(5) + 60 * MIN)];
+    expect(lastKnownDelay(locs, ride)).toBeNull();
+  });
+
+  it('a wrong point: at a later station more than 10 minutes early', () => {
+    expect(isWrongPoint(atStation(5, arr(5) - 11 * MIN), ride)).toBe(true);
+    expect(isWrongPoint(atStation(5, arr(5) - 10 * MIN), ride)).toBe(false);
+    expect(isWrongPoint(atStation(0, arr(0) - 60 * MIN), ride)).toBe(false); // waiting at the first station
+    expect(isWrongPoint(between(5, arr(5) - 60 * MIN), ride)).toBe(false);
   });
 
   it('"still at the origin" 30 minutes after departure: frozen GPS, delay unknown', () => {

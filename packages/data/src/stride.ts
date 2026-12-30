@@ -359,14 +359,8 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
   return { delay: sawArrival ? Math.max(arrivalDelay, overstay) : overstay, observedAt: newestAt, frozen: false };
 }
 
-/** Trains do not reach a station this much before its timetable. */
-const TOO_EARLY_MIN = 10;
-
-/**
- * A wrong point: the feed sometimes puts a train at a station further on, long before it can be there
- * (seen: at its last station two hours early, for one minute). Believing it would mean "arrived".
- */
-export function isWrongPoint(loc: VehicleLocationRow, ride: RideStopRow[]): boolean {
+/** Index of the station this point is at, or -1 between stations. */
+function stationAt(loc: VehicleLocationRow, ride: RideStopRow[]): number {
   let near = -1;
   let nearD = AT_STATION_M;
   ride.forEach((st, i) => {
@@ -376,14 +370,33 @@ export function isWrongPoint(loc: VehicleLocationRow, ride: RideStopRow[]): bool
       near = i;
     }
   });
+  return near;
+}
+
+/** Trains do not reach a station this much before its timetable. */
+const TOO_EARLY_MIN = 10;
+
+/**
+ * A wrong point: the feed sometimes puts a train at a station further on, long before it can be there
+ * (seen: at its last station two hours early, for one minute). Believing it would mean "arrived".
+ */
+export function isWrongPoint(loc: VehicleLocationRow, ride: RideStopRow[]): boolean {
+  const near = stationAt(loc, ride);
   return near > 0 && t(ride[near].arrival_time) - t(loc.recorded_at_time) > TOO_EARLY_MIN * MIN;
 }
 
 /** The delay at the last station the train was seen at, for a train that is between stations now. */
 export function lastKnownDelay(locs: VehicleLocationRow[], ride: RideStopRow[]): number | null {
-  for (let i = 1; i < locs.length; i++) {
-    const { delay } = readLocations(locs.slice(i), ride);
-    if (delay != null) return delay;
+  let i = 1;
+  while (i < locs.length) {
+    const station = stationAt(locs[i], ride);
+    if (station >= 0) {
+      const { delay } = readLocations(locs.slice(i), ride);
+      if (delay != null) return delay;
+    }
+    // Judge each stay at a station once, whole. Cut short, a frozen GPS would look like a short, real stop.
+    do i++;
+    while (station >= 0 && i < locs.length && stationAt(locs[i], ride) === station);
   }
   return null;
 }
@@ -663,9 +676,10 @@ export class StrideSource implements TripSource {
       const lineRef = leg.ref?.lineRef;
       const train = leg.trainNumber;
       const previousDelay = previous?.delays[train];
-      let reading: RideReading | null = previousDelay == null ? null : {
+      // A position can be known without a delay.
+      let reading: RideReading | null = previousDelay == null && previous?.observedAtByTrain?.[train] == null ? null : {
         train: train === `ride:${rideId}` ? '' : train,
-        delay: previousDelay,
+        delay: previousDelay ?? null,
         // Only legacy snapshots lack the map. A missing entry in a new snapshot is not fresh.
         observedAt: previous?.observedAtByTrain == null
           ? previous?.fetchedAt ?? null
@@ -685,9 +699,12 @@ export class StrideSource implements TripSource {
     const now = this.clock();
     let cur = trip.legs.findIndex((leg) => leg.stops.at(-1)!.arrival! + (delays[leg.trainNumber] ?? 0) * MIN > now);
     if (cur < 0) cur = trip.legs.length - 1;
-    // Its train may not have started reporting yet (e.g. waiting for the second train): then use the one before.
-    let fetchedAt: number | null = null;
-    for (let l = cur; l >= 0 && fetchedAt == null; l--) fetchedAt = observed[l];
+    let fetchedAt = observed[cur];
+    // Waiting for a train that is not reporting yet: then use the one before. Not once it should have left:
+    // where the previous train is says nothing about this one.
+    if (now < trip.legs[cur].stops[0].departure!) {
+      for (let l = cur - 1; l >= 0 && fetchedAt == null; l--) fetchedAt = observed[l];
+    }
     // fetchedAt = when the GPS point was recorded, not when we asked: the data is minutes old.
     return { delays, fetchedAt, observedAtByTrain };
   }

@@ -86,11 +86,13 @@ describe('a train the feed never shows leaving its first station', () => {
   it('is not "on time" when it disappeared before its departure time', async () => {
     const ride = makeRide();
     const { source, locations, setNow } = setup([ride]);
+    const trip = makeTrip(ride);
     locations.set(1, standing(ride, -10, -1));
     setNow(12); // the feed can simply be this late
-    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 0 }, fetchedAt: time(-1) });
+    const first = await source.fetchRealtime(trip);
+    expect(first).toMatchObject({ delays: { '100': 0 }, fetchedAt: time(-1) });
     setNow(25);
-    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: null });
+    expect(await source.fetchRealtime(trip, first)).toEqual({ delays: {}, fetchedAt: null, observedAtByTrain: { '100': null } });
   });
 
   it('gets its position and delay as soon as it is seen on the way', async () => {
@@ -115,8 +117,35 @@ describe('a train the feed never shows leaving its first station', () => {
     expect(await source.fetchRealtime(trip)).toMatchObject({ delays: { '100': 3 }, fetchedAt: time(13) });
     // Also when it is an older point and the train is between stations now.
     const other = setup([ride]);
-    other.locations.set(1, [{ ...point(ride, 1, 15), lat: 32.05 }, point(ride, 2, 14)]);
+    other.locations.set(1, [{ ...point(ride, 1, 15), lat: 32.05 }, point(ride, 2, 14), { ...point(ride, 1, 13), lat: 32.04 }]);
     expect(await other.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(15) });
+  });
+
+  it('stood too long at the first station, then seen on the way: a position, but no invented delay', async () => {
+    const ride = makeRide();
+    const { source, locations } = setup([ride]);
+    locations.set(1, [{ ...point(ride, 0, 10), lat: 32.05 }, ...standing(ride, -5, 8)]);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(10) });
+  });
+
+  it('keeps a saved position that has no delay after a restart', async () => {
+    const saved = { delays: {}, fetchedAt: time(15), observedAtByTrain: { '100': time(15) } };
+    expect(await setup().source.fetchRealtime(makeTrip(makeRide(), '100'), saved)).toEqual(saved);
+  });
+
+  it('on the second train, does not show the position of the first one as its own', async () => {
+    const a = makeRide(1, [0, 11, 20]);
+    const b = makeRide(2, [25, 36, 60]);
+    const trip = makeTrip(a);
+    trip.legs.push(makeTrip(b).legs[0]);
+    const { source, locations, setNow } = setup([a, b]);
+    locations.set(1, [point(a, 2, 21)]);
+    setNow(23); // waiting for the second train
+    expect((await source.fetchRealtime(trip)).fetchedAt).toBe(time(21));
+    locations.set(1, [point(a, 2, 38)]);
+    locations.set(2, standing(b, 15, 33));
+    setNow(40);
+    expect((await source.fetchRealtime(trip)).fetchedAt).toBeNull();
   });
 
   it('between stations with no station seen yet: a position, but no delay', async () => {
