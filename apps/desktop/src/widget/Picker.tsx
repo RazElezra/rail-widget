@@ -171,25 +171,37 @@ export function Picker({
     if (!from || !to) return;
     if (from.code === to.code) return setError(t.sameStation);
     let searchedAt = 0;
-    const search = (again: boolean) => {
+    let running = false;
+    let lastArrival = 0; // of the trains found
+    const search = async () => {
+      // Searching again by itself keeps the list on screen, also if it fails. With no train left to show
+      // it is like a first search: "no trains" would be an old answer.
+      const quiet = lastArrival > Date.now();
       searchedAt = Date.now();
-      return backend.search(from.code, to.code).then(
-        (found) => {
-          if (id !== searchId.current) return;
-          setTrips(found);
-          setError('');
-        },
-        // Searching again by itself: keep the list on screen.
-        () => id === searchId.current && !again && setError(t.searchFailed),
-      );
+      running = true;
+      if (!quiet) {
+        setTrips(null);
+        setError('');
+        setBusy('search');
+      }
+      try {
+        const found = await backend.search(from.code, to.code);
+        if (id !== searchId.current) return;
+        lastArrival = Math.max(0, ...found.map((x) => x.legs.at(-1)!.stops.at(-1)!.arrival!));
+        setTrips(found);
+      } catch {
+        if (id === searchId.current && !quiet) setError(t.searchFailed);
+      } finally {
+        running = false;
+        if (id === searchId.current && !quiet) setBusy(null);
+      }
     };
-    setBusy('search');
     void backend.saveLastRoute({ from: from.code, to: to.code });
-    void search(false).finally(() => id === searchId.current && setBusy(null));
+    void search();
     // The list can stay open for hours (hiding the widget keeps it). Look again when the user comes back to it,
     // and while they are in it, but not all night for nobody: the server is a free public one.
     const refresh = () => {
-      if (Date.now() - searchedAt > REFRESH_MS) void search(true);
+      if (!running && Date.now() - searchedAt > REFRESH_MS) void search();
     };
     const timer = setInterval(() => document.hasFocus() && refresh(), 30_000);
     window.addEventListener('focus', refresh);
