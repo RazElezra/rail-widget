@@ -211,8 +211,8 @@ function checkAlarm() {
   const sounding = ringing != null && !ringing.test && now - ringingSince < ALARM_SOUND_SECONDS * 1000;
   if (!trip || choosing || alarmMinutes <= 0) return keepAwake(sounding);
   const p = estimatePosition(trip, now, state.realtime, state.thresholds);
-  // With old data the alert assumes the train caught up, so it never comes too late.
-  const arrival = alarmEta(trip, p);
+  // With old data the train may have caught up, so the alert comes a little early.
+  const arrival = alarmEta(trip, p, alarmMinutes);
   if (trip.id === alarmFiredTripId) {
     if (ringing || alarmFiredEta == null || !alarmPostponed(alarmFiredEta, p, now, alarmMinutes)) return keepAwake(sounding);
     log.info('[alarm] the train was delayed after the alarm: set again');

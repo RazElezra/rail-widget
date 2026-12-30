@@ -35,6 +35,8 @@ export interface Realtime {
   fetchedAt: number | null;
   /** GPS observation times per train number. Optional for older saved readings and other sources. */
   observedAtByTrain?: Record<string, number | null>;
+  /** The last train was seen at the destination, or after it. Missing = not seen there. */
+  arrivalSeen?: boolean;
 }
 
 export type Confidence = 'live' | 'estimated' | 'uncertain';
@@ -68,6 +70,8 @@ export interface Position {
   nextEta: number;
   /** Expected arrival at the final destination (epoch ms, delay included). */
   destinationEta: number;
+  /** The live data really covers the arrival. False: `arrived` is only what the timetable and the last known delay say. */
+  arrivalSeen: boolean;
   /**
    * Only when confidence is 'uncertain': the range of stops the train is
    * probably between (earliest .. latest), instead of a single point.

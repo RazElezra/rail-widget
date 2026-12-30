@@ -64,7 +64,7 @@ export function Mini({
     const st = trip.legs[a.at.leg].stops[a.at.stop];
     const name = stationName(st.stationId, st.name, lang);
     if (a.kind === 'arrived') {
-      tip = t.arrivedAt(name);
+      tip = p.arrivalSeen ? t.arrivedAt(name) : `${t.dueAt(name)}. ${t.checkSign}`;
     } else {
       minutes = Math.max(0, Math.round((a.time - now) / MIN));
       const label = { board: t.toDeparture, change: t.toChangeAt, nextTrain: t.toNextTrain, getOff: t.toGetOffAt }[a.kind](name);

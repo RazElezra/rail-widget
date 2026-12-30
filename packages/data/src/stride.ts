@@ -303,6 +303,22 @@ export interface LocationReading {
 }
 
 /**
+ * Where a train that is moving now last stood during its stay at this station (index in `locs`, newest first).
+ * A stop farther out than it is now was on the way in, and does not count.
+ * `place`: distance from the station. Trains stop up to 300 m from the station's point, so standing comes first,
+ * and only without it (one point a minute can miss a short stop) the point nearest to the station.
+ */
+function lastStop(locs: VehicleLocationRow[], place: (l: VehicleLocationRow) => number): number {
+  const same = (a: VehicleLocationRow, b: VehicleLocationRow) => distanceM(a.lat, a.lon, b.lat, b.lon) <= SAME_PLACE_M;
+  let nearest = 0;
+  for (let i = 1; i < locs.length && place(locs[i]) <= AT_STATION_M; i++) {
+    if (place(locs[0]) - place(locs[i]) > SAME_PLACE_M && locs[i + 1] && same(locs[i], locs[i + 1])) return i;
+    if (place(locs[i]) < place(locs[nearest])) nearest = i;
+  }
+  return nearest;
+}
+
+/**
  * Read the delay from a train's recent GPS points (newest first) and its timetable.
  *
  * The rail feed sometimes stops updating while the server keeps repeating the last position,
@@ -345,6 +361,17 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
     const late = (newestAt - dep) / MIN;
     if (late <= ORIGIN_FROZEN_MIN) return { delay: mins(newestAt - dep), observedAt: newestAt, frozen: false, atOrigin: true };
     return { delay: null, observedAt: dep, frozen: true, atOrigin: true };
+  }
+  // Already leaving, but still near the station: not standing here, so the time since then is no delay.
+  // It is as late as it was when it last stood here. A train that stands still, wherever it stopped, is read below.
+  if (best < ride.length - 1 && standingMin <= 1) {
+    const place = (l: VehicleLocationRow) => distanceM(l.lat, l.lon, st.gtfs_stop__lat, st.gtfs_stop__lon);
+    const stood = lastStop(locs, place);
+    if (bestD - place(locs[stood]) > SAME_PLACE_M) {
+      const r = readLocations(locs.slice(stood), ride);
+      // It moved on, so it was no frozen GPS: it really stood here until then.
+      return { delay: r.frozen ? mins(t(locs[stood].recorded_at_time) - dep) : r.delay, observedAt: newestAt, frozen: false };
+    }
   }
   // If every fetched point is in this one place, we did not see it arrive.
   const sawArrival = !wholeWindow;
@@ -428,6 +455,8 @@ interface RideReading {
 interface LegLive {
   ride: RideStopRow[];
   reading?: RideReading;
+  /** The last station the train was seen at (index in `ride`). */
+  lastSeenAt?: number;
 }
 
 /** Search results are reused for this long (the timetable does not change minute to minute). */
@@ -641,6 +670,8 @@ export class StrideSource implements TripSource {
     )) as VehicleLocationRow[];
     const locs = points.filter((l) => !isWrongPoint(l, state.ride));
     if (!locs[0]) return state.reading ?? null;
+    const atStation = locs.find((l) => stationAt(l, state.ride) >= 0);
+    if (atStation) state.lastSeenAt = stationAt(atStation, state.ride);
     const reading = readLocations(locs, state.ride);
     const train = trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref) || state.reading?.train || '';
     const lost = this.clock() - t(locs[0].recorded_at_time) > ORIGIN_LOST_MIN * MIN;
@@ -656,6 +687,15 @@ export class StrideSource implements TripSource {
       observedAt: reading.observedAt,
     };
     return state.reading;
+  }
+
+  /** Was the train seen at this leg's last station, or after it? undefined: it was not seen at any station. */
+  private seenAtEnd(leg: Leg): boolean | undefined {
+    const state = this.live.get(String(leg.ref?.rideId));
+    if (state?.lastSeenAt == null) return undefined;
+    const from = state.ride.findIndex((s) => String(s.gtfs_stop__code) === leg.stops[0].stationId);
+    const to = state.ride.findIndex((s, k) => k > from && String(s.gtfs_stop__code) === leg.stops.at(-1)!.stationId);
+    return from >= 0 && to >= 0 && state.lastSeenAt >= to;
   }
 
   /**
@@ -722,6 +762,8 @@ export class StrideSource implements TripSource {
       for (let l = cur - 1; l >= 0 && fetchedAt == null; l--) fetchedAt = observed[l];
     }
     // fetchedAt = when the GPS point was recorded, not when we asked: the data is minutes old.
-    return { delays, fetchedAt, observedAtByTrain };
+    // Nothing new (after a restart, or the train is gone from the feed): what was seen before still counts.
+    const arrivalSeen = this.seenAtEnd(trip.legs.at(-1)!) ?? previous?.arrivalSeen;
+    return { delays, fetchedAt, observedAtByTrain, ...(arrivalSeen ? { arrivalSeen } : {}) };
   }
 }
