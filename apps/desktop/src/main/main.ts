@@ -116,7 +116,7 @@ function saveState(): Promise<void> {
 }
 
 function send() {
-  win?.webContents.send('state', { ...state, ringing });
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('state', { ...state, ringing });
   updateTrayTitle();
 }
 
@@ -254,7 +254,7 @@ function onWake() {
 
 /** Show the countdown next to the menu bar icon (macOS) or in the tray icon's tooltip (Windows). */
 function setTrayText(text: string) {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed()) return;
   if (isMac) tray.setTitle(text ? ` ${text}` : '');
   else tray.setToolTip(text ? `Rail Widget: ${text}` : 'Rail Widget');
 }
@@ -400,6 +400,8 @@ async function createWindow() {
     e.preventDefault();
     hideWindow();
   });
+  // While quitting, events can still arrive after the window is gone; using it then would show an error dialog.
+  win.on('closed', () => (win = null));
   screen.on('display-removed', ensureOnScreen);
   screen.on('display-metrics-changed', ensureOnScreen);
 
@@ -443,7 +445,7 @@ function buildTrayMenu() {
     items.push({ type: 'separator' }, { label: he ? 'הורד גרסה חדשה' : 'Download the new version', click: () => openDownloadPage() });
   }
   items.push({ type: 'separator' }, { label: he ? 'יציאה' : 'Quit', role: 'quit' });
-  tray?.setContextMenu(Menu.buildFromTemplate(items));
+  if (tray && !tray.isDestroyed()) tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
 /** Poll for delays. On failure keep the last known data and back off; the widget keeps estimating. */
@@ -580,6 +582,9 @@ ipcMain.handle('set-lang', async (_e, l: 'he' | 'en') => {
 ipcMain.handle('set-theme', async (_e, theme: 'classic' | 'glass') => {
   await updatePrefs((p) => ({ ...p, theme }));
 });
+ipcMain.handle('set-dark', async (_e, dark: boolean) => {
+  await updatePrefs((p) => ({ ...p, dark }));
+});
 const validMinutes = (m: unknown) => (typeof m === 'number' && Number.isFinite(m) && m > 0 ? Math.round(m) : 0);
 ipcMain.handle('set-alarm', async (_e, minutes: number) => {
   const nextAlarmMinutes = validMinutes(minutes);
@@ -664,6 +669,9 @@ app.whenReady().then(async () => {
   initUpdates({ onChange: buildTrayMenu, he: () => lang === 'he' });
   void poll();
   void prewarm();
+}).catch((err) => {
+  // Quitting before the page has loaded makes the load fail; that is fine.
+  if (!quitting) log.error('startup failed:', err);
 });
 
 app.on('window-all-closed', () => {

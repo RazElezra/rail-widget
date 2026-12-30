@@ -89,6 +89,8 @@ export function Widget({
   checkedAt,
   theme,
   onTheme,
+  dark,
+  onDark,
   alarmMinutes,
   onAlarm,
   alarmSound,
@@ -109,6 +111,8 @@ export function Widget({
   checkedAt?: number | null;
   theme: 'classic' | 'glass';
   onTheme: (theme: 'classic' | 'glass') => void;
+  dark: boolean;
+  onDark: (dark: boolean) => void;
   alarmMinutes: number;
   onAlarm: (minutes: number) => void;
   alarmSound: AlarmSound;
@@ -204,6 +208,10 @@ export function Widget({
 
       {showSettings && (
         <div className="settings nodrag">
+          <label className="srow">
+            <span>{t.darkMode}</span>
+            <input type="checkbox" className="switch" checked={dark} onChange={(e) => onDark(e.target.checked)} />
+          </label>
           <label className="srow">
             <span>{t.goldenGate}</span>
             <input type="checkbox" className="switch" checked={theme === 'glass'} onChange={(e) => onTheme(e.target.checked ? 'glass' : 'classic')} />

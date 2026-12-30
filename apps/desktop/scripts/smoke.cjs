@@ -51,6 +51,26 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
+/** Quit while events still arrive for the window that just closed: the app must not show an error dialog. */
+async function closeWithLateEvents(app, logFile) {
+  fs.rmSync(logFile, { force: true });
+  await app.evaluate(({ app: a, screen, ipcMain, BrowserWindow }, file) => {
+    const { appendFileSync } = process.getBuiltinModule('fs');
+    process.on('uncaughtException', (e) => appendFileSync(file, `${e.stack}\n`));
+    BrowserWindow.getAllWindows()[0].on('closed', () => {
+      setImmediate(() => screen.emit('display-metrics-changed'));
+      setImmediate(() => ipcMain.emit('resize', {}, 300));
+      setImmediate(() => ipcMain.emit('request-state', {}));
+      setImmediate(() => a.emit('second-instance'));
+      setImmediate(() => appendFileSync(file, 'events sent\n'));
+    });
+  }, logFile);
+  await app.close();
+  const seen = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim() : 'no events sent';
+  check(seen === 'events sent', `quits without errors${seen === 'events sent' ? '' : `: ${seen}`}`);
+  fs.rmSync(logFile, { force: true });
+}
+
 async function flowTest(exe) {
   const env = { ...process.env, RAIL_DEMO: '1', RAIL_TEST: '1', RAIL_USER_DATA: freshUserData('flow') };
   delete env.npm_lifecycle_event; // the parent watch is tested separately
@@ -182,7 +202,7 @@ async function flowTest(exe) {
   check(new Set(heights).size === 1, `window height is steady (${heights.join(', ')})`);
 
   check(errors.length === 0, `no errors in the page${errors.length ? ': ' + errors.join(' | ') : ''}`);
-  await app.close();
+  await closeWithLateEvents(app, path.join(shots, 'quit-errors.log'));
 }
 
 /**
@@ -262,6 +282,13 @@ async function alarmTest(exe) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, `${process.platform}-08-alarm-settings.png`) });
+  // Dark unless switched off, whatever the computer uses (Playwright asks for light).
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  check((await scheme()) === 'dark', 'settings: dark by default');
+  await page.getByLabel('Dark mode').click();
+  check((await scheme()) === 'light', 'settings: light when dark mode is off');
+  await page.screenshot({ path: path.join(shots, `${process.platform}-09-light-settings.png`) });
+  check(JSON.parse(fs.readFileSync(path.join(ud, 'prefs.json'), 'utf8')).dark === false, 'settings: light is saved');
   // Choosing a sound plays a little of it by itself, and is remembered.
   await page.getByLabel('Sound').selectOption('melody');
   check(await audible(true), 'alarm: choosing a sound plays it');
@@ -291,6 +318,7 @@ async function alarmTest(exe) {
   const page2 = await again.firstWindow();
   await page2.waitForSelector('.mini, .card', { timeout: 30_000 });
   await page2.waitForTimeout(7_000);
+  check((await page2.evaluate(() => getComputedStyle(document.documentElement).colorScheme)) === 'light', 'settings: still light after a restart');
   check(Date.now() < arrival + 3 * 60_000 && (await page2.locator('.alarm').count()) === 0, 'alarm: does not ring again after a restart');
   await again.close();
 }
