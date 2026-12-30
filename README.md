@@ -97,6 +97,7 @@ Screenshots are from the built-in demo (dark mode): real stations, sample times.
 2. Pick a train.
 3. The widget follows the train. *All stops* shows the full route; *Other trip* goes back to the picker.
 4. Minimize it with the button next to × in the header: it becomes a small round icon with the minutes until you get off (or change trains). Click the icon to open it again; press and drag it to move it anywhere.
+5. **Alarm:** in *Settings* (the cog) turn on *Alert before arrival* and choose how many minutes before. The widget comes up and rings until you press *Stop* (the sound ends by itself after 3 minutes). *Try now* rings at once. The computer must be open and not muted.
 
 Switch language with the **עב / EN** button in the picker. The first time, the app follows your system language.
 
@@ -160,7 +161,6 @@ Ideas for later, not promises. Most of them push on the thing this app is really
 - *(Experimental, research)* Detect the current station from the Wi-Fi networks in range (stations have fairly stable access points). This would need a location permission and a database of each station's networks, and the matching would stay on the device.
 
 **Smaller things.**
-- A heads-up before your stop (a sound or a system notification).
 - Automatic updates, so you do not re-download each release by hand.
 - Start automatically at login.
 - Proper code signing (Apple notarization, Windows signing) to drop the first-launch warnings.
@@ -187,7 +187,7 @@ Ideas for later, not promises. Most of them push on the thing this app is really
 - [ ] Control from a phone
 - [ ] Optional caching server, with a server → API → local-cache fallback ([Roadmap](#roadmap))
 - [ ] Wi-Fi-based station detection (experimental)
-- [ ] Alert before your stop
+- [x] Alarm before your stop: the widget comes up and rings until you stop it
 - [ ] Automatic updates
 - [ ] Launch at login
 - [ ] Signed apps (Apple notarization, Windows signing)

@@ -24,3 +24,21 @@ export function alarmEta(trip: Trip, pos: Position, opts: AlarmOptions = {}): nu
   if (lateBy <= 0) return pos.destinationEta;
   return pos.destinationEta - Math.min(lateBy, (opts.maxEarlyMinutes ?? 10) * MIN);
 }
+
+/**
+ * Whether the alert should ring now: `arrival` (see alarmEta) is at most `minutes` away, and the
+ * estimate on screen (`shownArrival`) has not passed yet, since then the trip is over.
+ */
+export function alarmDue(arrival: number, shownArrival: number, now: number, minutes: number): boolean {
+  return minutes > 0 && arrival - now <= minutes * MIN && shownArrival > now;
+}
+
+/**
+ * Whether the train was delayed so much after the alert rang that it should ring again. `rangFor` is the
+ * arrival on screen when it rang. Only live data counts, and only an arrival that really moved: alarmEta
+ * also jumps when the data just gets older or newer, and that must not ring again.
+ */
+export function alarmPostponed(rangFor: number, pos: Position, now: number, minutes: number): boolean {
+  const spare = 5 * MIN; // small changes do not ring twice
+  return pos.confidence === 'live' && pos.destinationEta - rangFor > spare && pos.destinationEta - now > minutes * MIN + spare;
+}

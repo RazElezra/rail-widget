@@ -4,6 +4,7 @@ import type { WidgetState } from '../shared';
 import { demoBackend } from './backend';
 import { Picker } from './Picker';
 import { Widget } from './Widget';
+import { Alarm } from './Alarm';
 import { Mini } from './Mini';
 import { DICTS, LangContext, defaultLang, type Lang } from './i18n';
 
@@ -94,6 +95,14 @@ export function App() {
     }
   };
 
+  if (state?.ringing) {
+    return (
+      <LangContext.Provider value={lang}>
+        <Alarm key={state.ringing.test ? 'test' : 'trip'} ringing={state.ringing} onStop={() => void backend.stopAlarm()} />
+      </LangContext.Provider>
+    );
+  }
+
   if (mini) {
     return (
       <LangContext.Provider value={lang}>
@@ -132,6 +141,7 @@ export function App() {
       onTheme={changeTheme}
       alarmMinutes={alarmMinutes}
       onAlarm={changeAlarm}
+      onTestAlarm={() => void backend.testAlarm()}
     />
     </LangContext.Provider>
   );

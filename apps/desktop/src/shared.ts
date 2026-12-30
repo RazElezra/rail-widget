@@ -1,6 +1,19 @@
 import type { EstimateOptions, Realtime, Trip } from '@rail/core';
 import type { StationInfo } from '@rail/data';
 
+/** The alarm sounds at most this long. The card stays on screen until the user stops it. */
+export const ALARM_SOUND_SECONDS = 180;
+
+/** The arrival alarm while it rings. */
+export interface Ringing {
+  stationId: string;
+  name: string;
+  /** Minutes to the destination when it started. */
+  minutes: number;
+  /** Started from "Test the alarm" in Settings. */
+  test?: boolean;
+}
+
 /** What the main process sends to the widget. */
 export interface WidgetState {
   trip: Trip | null;
@@ -9,6 +22,8 @@ export interface WidgetState {
   thresholds?: EstimateOptions;
   /** When we last got an answer from the server (epoch ms), whatever the age of the data in it. */
   checkedAt?: number | null;
+  /** Set while the arrival alarm rings. Never saved to disk. */
+  ringing?: Ringing | null;
 }
 
 /** A route by station codes. */
@@ -49,6 +64,10 @@ export interface RailBackend {
   setTheme(theme: 'classic' | 'glass'): Promise<void>;
   /** Alert this many minutes before the destination; 0 turns it off. */
   setAlarm(minutes: number): Promise<void>;
+  /** Ring now, to hear and see what the alarm does. */
+  testAlarm(): Promise<void>;
+  /** Stop the ringing alarm. */
+  stopAlarm(): Promise<void>;
   /** Shrink the window to the small train icon, or open it again. */
   setMini(mini: boolean): Promise<void>;
   /** Move the window by dragging (screen pixels since the drag started). Used by the minimized icon. */

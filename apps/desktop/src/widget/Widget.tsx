@@ -89,6 +89,7 @@ export function Widget({
   onTheme,
   alarmMinutes,
   onAlarm,
+  onTestAlarm,
 }: {
   trip: Trip;
   realtime: Realtime;
@@ -104,6 +105,7 @@ export function Widget({
   onTheme: (theme: 'classic' | 'glass') => void;
   alarmMinutes: number;
   onAlarm: (minutes: number) => void;
+  onTestAlarm: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -191,6 +193,14 @@ export function Widget({
                 ))}
               </select>
             </label>
+          )}
+          {alarmMinutes > 0 && (
+            <div className="srow">
+              <span>{t.alarmTest}</span>
+              <button className="text" onClick={onTestAlarm}>
+                {t.alarmTry}
+              </button>
+            </div>
           )}
         </div>
       )}
