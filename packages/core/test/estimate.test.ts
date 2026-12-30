@@ -87,6 +87,16 @@ describe('estimatePosition – direct trip', () => {
     expect(p.tripProgress).toBe(1);
   });
 
+  it('the arrival counts as seen only when the live data covers it', () => {
+    const seen = (now: string, read: string | null, delay = 0) =>
+      estimatePosition(direct, t(now), { delays: { '123': delay }, fetchedAt: read ? t(read) : null }).arrivalSeen;
+    expect(seen('09:25', '09:11')).toBe(false); // the feed is 14 minutes behind: only the timetable says so
+    expect(seen('09:25', null)).toBe(false);
+    expect(seen('09:38', '09:24')).toBe(true);
+    expect(seen('09:20', '09:20')).toBe(false);
+    expect(seen('09:28', '09:28', 6)).toBe(false);
+  });
+
   it('trip progress grows over time', () => {
     const a = estimatePosition(direct, t('08:30'), live(t('08:30'))).tripProgress;
     const b = estimatePosition(direct, t('09:00'), live(t('09:00'))).tripProgress;

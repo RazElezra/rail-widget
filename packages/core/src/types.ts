@@ -68,6 +68,8 @@ export interface Position {
   nextEta: number;
   /** Expected arrival at the final destination (epoch ms, delay included). */
   destinationEta: number;
+  /** The live data really covers the arrival. False: `arrived` is only what the timetable and the last known delay say. */
+  arrivalSeen: boolean;
   /**
    * Only when confidence is 'uncertain': the range of stops the train is
    * probably between (earliest .. latest), instead of a single point.

@@ -87,7 +87,10 @@ export function estimatePosition(trip: Trip, now: number, realtime: Realtime, op
   const destinationEta = last.stops[last.stops.length - 1].arrival! + legDelayMs(last, realtime.delays);
   const tripProgress = clamp01((now - start) / (destinationEta - start));
 
-  const pos: Position = { ...raw, confidence, staleMinutes, tripProgress, destinationEta };
+  // The feed runs many minutes behind, so the expected time can pass while the train is still on its way.
+  const arrivalSeen = realtime.fetchedAt != null && realtime.fetchedAt >= destinationEta && now >= destinationEta;
+
+  const pos: Position = { ...raw, confidence, staleMinutes, tripProgress, destinationEta, arrivalSeen };
 
   if (confidence === 'uncertain' && staleMinutes != null) {
     // While we had no signal the delay may have grown. Show the span between

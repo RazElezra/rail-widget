@@ -346,6 +346,19 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
     if (late <= ORIGIN_FROZEN_MIN) return { delay: mins(newestAt - dep), observedAt: newestAt, frozen: false, atOrigin: true };
     return { delay: null, observedAt: dep, frozen: true, atOrigin: true };
   }
+  // Already leaving, but still near the station: not standing here, so the time since then is no delay.
+  // It is as late as it was when it last stood here.
+  if (best < ride.length - 1) {
+    const place = (l: VehicleLocationRow) => distanceM(l.lat, l.lon, st.gtfs_stop__lat, st.gtfs_stop__lon);
+    let nearest = 0;
+    for (let i = 1; i < locs.length && place(locs[i]) <= AT_STATION_M; i++) if (place(locs[i]) < place(locs[nearest])) nearest = i;
+    const stood = locs.findIndex((l) => distanceM(l.lat, l.lon, locs[nearest].lat, locs[nearest].lon) <= SAME_PLACE_M);
+    if (bestD - place(locs[stood]) > SAME_PLACE_M) {
+      const r = readLocations(locs.slice(stood), ride);
+      // It moved on, so it was no frozen GPS: it really stood here until then.
+      return { delay: r.frozen ? mins(t(locs[stood].recorded_at_time) - dep) : r.delay, observedAt: newestAt, frozen: false };
+    }
+  }
   // If every fetched point is in this one place, we did not see it arrive.
   const sawArrival = !wholeWindow;
   if (!sawArrival && standingMin >= 60) return { delay: null, observedAt: runStartAt, frozen: true };

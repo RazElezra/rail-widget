@@ -47,7 +47,7 @@ function headline(t: T, p: Position, name: (r: StopRef) => string, now: number, 
     case 'transfer':
       return { value: String(mins(p.nextEta - now)), label: t.toAfterChange(name(p.next)) };
     case 'arrived':
-      return { value: '', label: t.arrivedAt(dest) };
+      return { value: '', label: p.arrivalSeen ? t.arrivedAt(dest) : t.dueAt(dest) };
     default:
       return { value: approx + mins(p.nextEta - now), label: t.toStop(name(p.next)) };
   }
@@ -55,6 +55,7 @@ function headline(t: T, p: Position, name: (r: StopRef) => string, now: number, 
 
 /** Where the train is, in words. */
 function whereNow(t: T, p: Position, name: (r: StopRef) => string): string {
+  if (p.state === 'arrived') return p.arrivalSeen ? '' : t.checkSign;
   if (p.range) return t.probablyBetween(name(p.range.from), name(p.range.to));
   switch (p.state) {
     case 'before':
@@ -65,8 +66,6 @@ function whereNow(t: T, p: Position, name: (r: StopRef) => string): string {
       return t.between(name(p.at), name(p.next));
     case 'transfer':
       return t.changingAt(name(p.at));
-    case 'arrived':
-      return '';
   }
 }
 

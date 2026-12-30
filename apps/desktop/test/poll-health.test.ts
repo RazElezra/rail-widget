@@ -65,12 +65,12 @@ describe('pollWarningMinutes', () => {
   });
 });
 
-function renderWarning(checkedAt: number | null, pollFailedSince: number | null | undefined, lang: Lang = 'en') {
+function renderWarning(checkedAt: number | null, pollFailedSince: number | null | undefined, lang: Lang = 'en', now = NOW, fetchedAt = NOW - 40 * MIN) {
   const noop = () => {};
   return renderToStaticMarkup(createElement(LangContext.Provider, { value: lang },
     createElement(Widget, {
-      trip, now: NOW, checkedAt, pollFailedSince,
-      realtime: { delays: {}, fetchedAt: NOW - 40 * MIN },
+      trip, now, checkedAt, pollFailedSince,
+      realtime: { delays: {}, fetchedAt },
       onHide: noop, onChange: noop, onEnd: noop, onQuit: noop, onMinimize: noop,
       theme: 'classic', onTheme: noop, dark: true, onDark: noop, alarmMinutes: 0, onAlarm: noop,
       alarmSound: 'bells', onAlarmSound: noop, alarmVolume: 70, onAlarmVolume: noop, onTestAlarm: noop,
@@ -102,5 +102,21 @@ describe('rendered update warning', () => {
     const html = renderWarning(NOW, null);
     expect(html).not.toContain('class="warn"');
     expect(html).toContain('No recent position');
+  });
+});
+
+describe('the expected arrival time has passed', () => {
+  const at = NOW + 91 * MIN;
+  it.each<Lang>(['en', 'he'])('does not say "arrived" in %s when the position is old', (lang) => {
+    const html = renderWarning(at, null, lang, at, at - 14 * MIN);
+    expect(html).not.toContain(DICTS[lang].arrivedAt('Destination'));
+    expect(html).toContain(DICTS[lang].dueAt('Destination'));
+    expect(html).toContain(DICTS[lang].checkSign);
+  });
+
+  it('says it once the live data covers the arrival', () => {
+    const html = renderWarning(at, null, 'en', at, at);
+    expect(html).toContain(DICTS.en.arrivedAt('Destination'));
+    expect(html).not.toContain(DICTS.en.checkSign);
   });
 });

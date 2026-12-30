@@ -64,6 +64,27 @@ function setup(rides = [makeRide()]) {
   };
 }
 
+describe('a train leaving a station, still near it (train 662, 30 Dec)', () => {
+  const near = (ride: RideStopRow[], minute: number, meters: number) => ({ ...point(ride, 1, minute), lat: 32.1 + meters / 111_195 });
+
+  it('is not late by the time since it left', async () => {
+    const ride = makeRide(); // at the second station from minute 10 to 11
+    const { source, locations } = setup([ride]);
+    const before = [near(ride, 11, 20), near(ride, 10, 0), near(ride, 8, -3000)];
+    locations.set(1, [near(ride, 13, 450), near(ride, 12, 200), ...before]);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 0 }, fetchedAt: time(13) });
+  });
+
+  it('keeps the delay of a train that stood there long, and then moved on', async () => {
+    const ride = makeRide();
+    const { source, locations, setNow } = setup([ride]);
+    const stood = Array.from({ length: 16 }, (_, i) => near(ride, 25 - i, 0)); // minutes 10 to 25
+    locations.set(1, [near(ride, 26, 300), ...stood, near(ride, 8, -3000)]);
+    setNow(27);
+    expect(await source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: { '100': 14 }, fetchedAt: time(26) });
+  });
+});
+
 describe('a train the feed never shows leaving its first station', () => {
   const standing = (ride: RideStopRow[], from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, i) => point(ride, 0, to - i));
