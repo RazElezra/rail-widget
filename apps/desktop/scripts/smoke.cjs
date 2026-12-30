@@ -51,6 +51,26 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
+/** Quit while events still arrive for the window that just closed: the app must not show an error dialog. */
+async function closeWithLateEvents(app, logFile) {
+  fs.rmSync(logFile, { force: true });
+  await app.evaluate(({ app: a, screen, ipcMain, BrowserWindow }, file) => {
+    const { appendFileSync } = process.getBuiltinModule('fs');
+    process.on('uncaughtException', (e) => appendFileSync(file, `${e.stack}\n`));
+    BrowserWindow.getAllWindows()[0].on('closed', () => {
+      setImmediate(() => screen.emit('display-metrics-changed'));
+      setImmediate(() => ipcMain.emit('resize', {}, 300));
+      setImmediate(() => ipcMain.emit('request-state', {}));
+      setImmediate(() => a.emit('second-instance'));
+      setImmediate(() => appendFileSync(file, 'events sent\n'));
+    });
+  }, logFile);
+  await app.close();
+  const seen = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim() : 'no events sent';
+  check(seen === 'events sent', `quits without errors${seen === 'events sent' ? '' : `: ${seen}`}`);
+  fs.rmSync(logFile, { force: true });
+}
+
 async function flowTest(exe) {
   const env = { ...process.env, RAIL_DEMO: '1', RAIL_TEST: '1', RAIL_USER_DATA: freshUserData('flow') };
   delete env.npm_lifecycle_event; // the parent watch is tested separately
@@ -182,7 +202,7 @@ async function flowTest(exe) {
   check(new Set(heights).size === 1, `window height is steady (${heights.join(', ')})`);
 
   check(errors.length === 0, `no errors in the page${errors.length ? ': ' + errors.join(' | ') : ''}`);
-  await app.close();
+  await closeWithLateEvents(app, path.join(shots, 'quit-errors.log'));
 }
 
 /**

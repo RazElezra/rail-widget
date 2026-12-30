@@ -254,7 +254,7 @@ function onWake() {
 
 /** Show the countdown next to the menu bar icon (macOS) or in the tray icon's tooltip (Windows). */
 function setTrayText(text: string) {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed()) return;
   if (isMac) tray.setTitle(text ? ` ${text}` : '');
   else tray.setToolTip(text ? `Rail Widget: ${text}` : 'Rail Widget');
 }
@@ -400,6 +400,8 @@ async function createWindow() {
     e.preventDefault();
     hideWindow();
   });
+  // While quitting, events can still arrive after the window is gone; using it then would show an error dialog.
+  win.on('closed', () => (win = null));
   screen.on('display-removed', ensureOnScreen);
   screen.on('display-metrics-changed', ensureOnScreen);
 
@@ -667,6 +669,9 @@ app.whenReady().then(async () => {
   initUpdates({ onChange: buildTrayMenu, he: () => lang === 'he' });
   void poll();
   void prewarm();
+}).catch((err) => {
+  // Quitting before the page has loaded makes the load fail; that is fine.
+  if (!quitting) log.error('startup failed:', err);
 });
 
 app.on('window-all-closed', () => {
