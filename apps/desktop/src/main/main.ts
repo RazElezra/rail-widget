@@ -116,7 +116,7 @@ function saveState(): Promise<void> {
 }
 
 function send() {
-  win?.webContents.send('state', { ...state, ringing });
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('state', { ...state, ringing });
   updateTrayTitle();
 }
 
@@ -445,7 +445,7 @@ function buildTrayMenu() {
     items.push({ type: 'separator' }, { label: he ? 'הורד גרסה חדשה' : 'Download the new version', click: () => openDownloadPage() });
   }
   items.push({ type: 'separator' }, { label: he ? 'יציאה' : 'Quit', role: 'quit' });
-  tray?.setContextMenu(Menu.buildFromTemplate(items));
+  if (tray && !tray.isDestroyed()) tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
 /** Poll for delays. On failure keep the last known data and back off; the widget keeps estimating. */
