@@ -359,6 +359,26 @@ export function readLocations(locs: VehicleLocationRow[], ride: RideStopRow[]): 
   return { delay: sawArrival ? Math.max(arrivalDelay, overstay) : overstay, observedAt: newestAt, frozen: false };
 }
 
+/** Trains do not reach a station this much before its timetable. */
+const TOO_EARLY_MIN = 10;
+
+/**
+ * A wrong point: the feed sometimes puts a train at a station further on, long before it can be there
+ * (seen: at its last station two hours early, for one minute). Believing it would mean "arrived".
+ */
+export function isWrongPoint(loc: VehicleLocationRow, ride: RideStopRow[]): boolean {
+  let near = -1;
+  let nearD = AT_STATION_M;
+  ride.forEach((st, i) => {
+    const d = distanceM(loc.lat, loc.lon, st.gtfs_stop__lat, st.gtfs_stop__lon);
+    if (d <= nearD) {
+      nearD = d;
+      near = i;
+    }
+  });
+  return near > 0 && t(ride[near].arrival_time) - t(loc.recorded_at_time) > TOO_EARLY_MIN * MIN;
+}
+
 /** The delay at the last station the train was seen at, for a train that is between stations now. */
 export function lastKnownDelay(locs: VehicleLocationRow[], ride: RideStopRow[]): number | null {
   for (let i = 1; i < locs.length; i++) {
@@ -579,7 +599,7 @@ export class StrideSource implements TripSource {
       state.reading = previous;
     }
     const rideStart = t(state.ride[0].departure_time);
-    const locs = (await this.get(
+    const points = (await this.get(
       this.url('/siri_vehicle_locations/list', {
         siri_routes__operator_ref: RAIL,
         siri_routes__line_ref: lineRef,
@@ -591,6 +611,7 @@ export class StrideSource implements TripSource {
         limit: 100,
       }),
     )) as VehicleLocationRow[];
+    const locs = points.filter((l) => !isWrongPoint(l, state.ride));
     if (!locs[0]) return state.reading ?? null;
     const reading = readLocations(locs, state.ride);
     const train = trainNumberFromJourneyRef(locs[0].siri_ride__journey_ref) || state.reading?.train || '';

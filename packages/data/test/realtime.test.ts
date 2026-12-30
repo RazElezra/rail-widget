@@ -106,6 +106,19 @@ describe('a train the feed never shows leaving its first station', () => {
     expect(await source.fetchRealtime(trip, before)).toMatchObject({ delays: { '100': 9 }, fetchedAt: time(19) });
   });
 
+  it('ignores a point at a station the train cannot have reached yet (the train 652 case)', async () => {
+    const ride = makeRide(); // last station at minute 60
+    const trip = makeTrip(ride);
+    const { source, locations } = setup([ride]);
+    const good = [point(ride, 1, 13), { ...point(ride, 1, 10), lat: 32.05 }];
+    locations.set(1, [point(ride, 2, 15), ...good]); // newest
+    expect(await source.fetchRealtime(trip)).toMatchObject({ delays: { '100': 3 }, fetchedAt: time(13) });
+    // Also when it is an older point and the train is between stations now.
+    const other = setup([ride]);
+    other.locations.set(1, [{ ...point(ride, 1, 15), lat: 32.05 }, point(ride, 2, 14)]);
+    expect(await other.source.fetchRealtime(makeTrip(ride))).toMatchObject({ delays: {}, fetchedAt: time(15) });
+  });
+
   it('between stations with no station seen yet: a position, but no delay', async () => {
     const ride = makeRide();
     const { source, locations } = setup([ride]);
